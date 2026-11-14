@@ -1,0 +1,44 @@
+# .NET / Visual Studio Derleme Çıktıları
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Rr]eports/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Ll]og/
+[Ll]ogs/
+
+# Paketleme / Dağıtım Klasörü
+dist/
+publish/
+
+# Visual Studio & Rider Önbellek / Kullanıcı Ayarları
+.vs/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.cache
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+
+# AI / CLI Araç Klasörleri ve Talimatları
+.opencode/
+.freebuff/
+AGENTS.md
+
+# personal
+Notes.txt
+rapor41.txt
+rapor*.txt
+
+# Windows Sistem Dosyaları
+Thumbs.db
+Desktop.ini

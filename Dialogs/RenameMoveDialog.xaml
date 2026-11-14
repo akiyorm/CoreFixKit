@@ -1,0 +1,83 @@
+<Window x:Class="WhyCantIDelete.Dialogs.RenameMoveDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Rename or move"
+        Width="680"
+        SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        UseLayoutRounding="True"
+        Loaded="Window_Loaded">
+
+    <Grid Margin="24">
+        <StackPanel>
+            <TextBlock Text="Rename or move the target"
+                       FontSize="19"
+                       FontWeight="SemiBold" />
+
+            <TextBlock Text="Source"
+                       Style="{StaticResource Caption}"
+                       Margin="0,16,0,6" />
+
+            <Border Background="{StaticResource BgDeepBrush}"
+                    BorderBrush="{StaticResource BorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="10,8">
+                <TextBlock x:Name="SourceText"
+                           FontSize="11.5"
+                           TextWrapping="Wrap"
+                           Foreground="{StaticResource MutedBrush}" />
+            </Border>
+
+            <TextBlock Text="New path or name"
+                       Style="{StaticResource Caption}"
+                       Margin="0,14,0,6" />
+
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBox x:Name="PathBox"
+                         Grid.Column="0"
+                         Height="36"
+                         VerticalContentAlignment="Center"
+                         KeyDown="PathBox_KeyDown" />
+
+                <Button Grid.Column="1"
+                        Content="Browse..."
+                        Style="{StaticResource GhostButton}"
+                        Margin="8,0,0,0"
+                        Height="36"
+                        Click="Browse_Click" />
+            </Grid>
+
+            <TextBlock x:Name="ErrorText"
+                       Margin="0,10,0,0"
+                       FontSize="11.5"
+                       TextWrapping="Wrap"
+                       Foreground="{StaticResource DangerBrush}"
+                       Visibility="Collapsed" />
+
+            <StackPanel Orientation="Horizontal"
+                        HorizontalAlignment="Right"
+                        Margin="0,24,0,0">
+                <Button Content="Cancel"
+                        Style="{StaticResource GhostButton}"
+                        Width="104"
+                        Margin="0,0,10,0"
+                        IsCancel="True"
+                        Click="Cancel_Click" />
+
+                <Button Content="Move / Rename"
+                        Style="{StaticResource PrimaryButton}"
+                        Width="170"
+                        IsDefault="True"
+                        Click="Move_Click" />
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+</Window>

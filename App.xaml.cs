@@ -1,0 +1,125 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Threading;
+
+namespace WhyCantIDelete;
+
+public partial class App : Application
+{
+    /// <summary>Path passed by the Explorer context menu or command line, if any.</summary>
+    public static string? StartupPath { get; private set; }
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        if (e.Args.Length > 0 &&
+            string.Equals(e.Args[0], "--verify-json", StringComparison.OrdinalIgnoreCase))
+        {
+            string target = e.Args.Length > 1 ? e.Args[1] : string.Empty;
+            int exitCode = Services.VerificationRunner.Run(target);
+            Shutdown(exitCode);
+            return;
+        }
+
+        StartupPath = ParseStartupPath(e.Args);
+        AttachGlobalExceptionHandlers();
+        Services.PrivilegeManager.EnsureDebugPrivilege();
+        base.OnStartup(e);
+
+        var window = new MainWindow();
+        MainWindow = window;
+        window.Show();
+    }
+
+    private static string? ParseStartupPath(string[] args)
+    {
+        foreach (string argument in args)
+        {
+            string candidate = argument.Trim().Trim('"');
+
+            if (string.IsNullOrWhiteSpace(candidate) || candidate.StartsWith('-'))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (File.Exists(candidate) || Directory.Exists(candidate))
+                {
+                    return candidate;
+                }
+            }
+            catch
+            {
+                // Invalid characters: ignore this argument.
+            }
+        }
+
+        if (args.Length > 0)
+        {
+            string fallback = args[0].Trim().Trim('"');
+            return string.IsNullOrWhiteSpace(fallback) ? null : fallback;
+        }
+
+        return null;
+    }
+
+    private void AttachGlobalExceptionHandlers()
+    {
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+    }
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        LogCrash("UI", e.Exception);
+        MessageBox.Show(
+            "An unexpected error occurred:\n\n" + e.Exception.Message +
+            "\n\nA diagnostic log was written to %LOCALAPPDATA%\\WhyCantIDelete\\logs.",
+            "WhyCan'tIDelete — Unexpected error",
+            MessageBoxButton.OK,
+            MessageBoxImage.Error);
+
+        e.Handled = true;
+    }
+
+    private static void OnDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        if (e.ExceptionObject is Exception exception)
+        {
+            LogCrash("AppDomain", exception);
+        }
+    }
+
+    private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        LogCrash("Task", e.Exception);
+        e.SetObserved();
+    }
+
+    private static void LogCrash(string source, Exception exception)
+    {
+        try
+        {
+            string directory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "WhyCantIDelete",
+                "logs");
+
+            Directory.CreateDirectory(directory);
+            string file = Path.Combine(
+                directory,
+                $"crash-{DateTime.Now:yyyyMMdd}.log");
+
+            string entry =
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{source}] {exception}\r\n" +
+                new string('-', 100) + "\r\n";
+
+            File.AppendAllText(file, entry);
+        }
+        catch
+        {
+            // Logging must never crash the application.
+        }
+    }
+}

@@ -1,0 +1,503 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+namespace WhyCantIDelete.Interop;
+
+/// <summary>
+/// Centralized Win32 interop surface used by the lock detector, handle closer and shell integration.
+/// All structures are explicitly laid out to match their native x64 counterparts.
+/// </summary>
+internal static class NativeMethods
+{
+    // ---------------------------------------------------------------- Constants
+
+    internal const uint GENERIC_READ = 0x80000000;
+    internal const uint GENERIC_WRITE = 0x40000000;
+    internal const uint DELETE_ACCESS = 0x00010000;
+
+    internal const uint FILE_SHARE_NONE = 0x00000000;
+    internal const uint FILE_SHARE_READ = 0x00000001;
+    internal const uint FILE_SHARE_WRITE = 0x00000002;
+    internal const uint FILE_SHARE_DELETE = 0x00000004;
+
+    internal const uint OPEN_EXISTING = 3;
+    internal const uint FILE_ATTRIBUTE_NORMAL = 0x00000080;
+    internal const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+    internal const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
+
+    internal const uint MOVEFILE_REPLACE_EXISTING = 0x00000001;
+    internal const uint MOVEFILE_COPY_ALLOWED = 0x00000002;
+    internal const uint MOVEFILE_DELAY_UNTIL_REBOOT = 0x00000004;
+
+    internal const int ERROR_FILE_NOT_FOUND = 2;
+    internal const int ERROR_PATH_NOT_FOUND = 3;
+    internal const int ERROR_ACCESS_DENIED = 5;
+    internal const int ERROR_SHARING_VIOLATION = 32;
+    internal const int ERROR_LOCK_VIOLATION = 33;
+    internal const int ERROR_MORE_DATA = 234;
+    internal const int ERROR_CANCELLED = 1223;
+    internal const int ERROR_NOT_SAME_DEVICE = 17;
+
+    internal const uint PROCESS_TERMINATE = 0x0001;
+    internal const uint PROCESS_QUERY_INFORMATION = 0x0400;
+    internal const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    internal const uint PROCESS_DUP_HANDLE = 0x0040;
+    internal const uint PROCESS_ALL_ACCESS = 0x001FFFFF;
+
+    internal const uint DUPLICATE_CLOSE_SOURCE = 0x00000001;
+    internal const uint DUPLICATE_SAME_ACCESS = 0x00000002;
+
+    internal const uint TOKEN_QUERY = 0x00000008;
+    internal const int TokenElevationClass = 20;
+
+    internal const int SystemExtendedHandleInformation = 64;
+    internal const int ObjectNameInformation = 1;
+    internal const int ObjectTypeInformation = 2;
+
+    internal const int STATUS_SUCCESS = 0;
+    internal const int STATUS_INFO_LENGTH_MISMATCH = unchecked((int)0xC0000004);
+    internal const int STATUS_BUFFER_OVERFLOW = unchecked((int)0x80000005);
+    internal const int STATUS_BUFFER_TOO_SMALL = unchecked((int)0xC0000023);
+
+    internal const int CCH_RM_SESSION_KEY = 32;
+    internal const int CCH_RM_MAX_APP_NAME = 255;
+    internal const int CCH_RM_MAX_SVC_NAME = 63;
+
+    internal const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+
+    internal const uint PROCESS_VM_READ = 0x0010;
+    internal const uint PROCESS_QUERY_INFORMATION_AND_VM_READ =
+        PROCESS_QUERY_INFORMATION | PROCESS_VM_READ;
+
+    internal const uint TOKEN_ADJUST_PRIVILEGES = 0x0020;
+    internal const uint SE_PRIVILEGE_ENABLED = 0x00000002;
+
+    internal const int ERROR_INSUFFICIENT_BUFFER = 122;
+    internal const int ERROR_PARTIAL_COPY = 299;
+    internal const int ERROR_NOT_ALL_ASSIGNED = 1300;
+
+    internal const uint TH32CS_SNAPMODULE = 0x00000008;
+    internal const uint TH32CS_SNAPMODULE32 = 0x00000010;
+
+    internal const int ProcessBasicInformation = 0;
+    internal const int ProcessWow64Information = 26;
+    internal const int ProcessBreakOnTermination = 29;
+
+    internal const uint SC_MANAGER_CONNECT = 0x0001;
+    internal const uint SC_MANAGER_ENUMERATE_SERVICE = 0x0004;
+    internal const uint SERVICE_QUERY_STATUS = 0x0004;
+    internal const uint SERVICE_QUERY_CONFIG = 0x0001;
+    internal const uint SERVICE_STOP = 0x0020;
+    internal const uint SERVICE_WIN32 = 0x00000030;
+    internal const uint SERVICE_ACTIVE = 0x00000001;
+    internal const int SC_ENUM_PROCESS_INFO = 0;
+    internal const int SC_STATUS_PROCESS_INFO = 0;
+    internal const uint SERVICE_CONTROL_STOP = 0x00000001;
+    internal const uint SERVICE_ACCEPT_STOP = 0x00000001;
+    internal const uint SERVICE_STOPPED = 0x00000001;
+    internal const uint SERVICE_START_PENDING = 0x00000002;
+    internal const uint SERVICE_STOP_PENDING = 0x00000003;
+    internal const uint SERVICE_RUNNING = 0x00000004;
+
+    // ------------------------------------------------------------- Restart Manager
+
+    internal enum RM_APP_TYPE
+    {
+        RmUnknownApp = 0,
+        RmMainWindow = 1,
+        RmOtherWindow = 2,
+        RmService = 3,
+        RmExplorer = 4,
+        RmConsole = 5,
+        RmCritical = 1000
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RM_UNIQUE_PROCESS
+    {
+        public int dwProcessId;
+        public System.Runtime.InteropServices.ComTypes.FILETIME ProcessStartTime;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    internal struct RM_PROCESS_INFO
+    {
+        public RM_UNIQUE_PROCESS Process;
+
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = CCH_RM_MAX_APP_NAME + 1)]
+        public string strAppName;
+
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = CCH_RM_MAX_SVC_NAME + 1)]
+        public string strServiceShortName;
+
+        public RM_APP_TYPE ApplicationType;
+        public uint AppStatus;
+        public uint TSSessionId;
+
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool bRestartable;
+    }
+
+    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern int RmStartSession(out uint pSessionHandle, int dwSessionFlags, StringBuilder strSessionKey);
+
+    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern int RmRegisterResources(
+        uint pSessionHandle,
+        uint nFiles,
+        string[]? rgsFilenames,
+        uint nApplications,
+        [In] RM_UNIQUE_PROCESS[]? rgApplications,
+        uint nServices,
+        string[]? rgsServiceNames);
+
+    [DllImport("rstrtmgr.dll", SetLastError = true)]
+    internal static extern int RmGetList(
+        uint dwSessionHandle,
+        out uint pnProcInfoNeeded,
+        ref uint pnProcInfo,
+        [In, Out] RM_PROCESS_INFO[]? rgAffectedApps,
+        out uint lpdwRebootReasons);
+
+    [DllImport("rstrtmgr.dll", SetLastError = true)]
+    internal static extern int RmEndSession(uint pSessionHandle);
+
+    // ------------------------------------------------------------- kernel32 / advapi32
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern SafeFileHandle CreateFileW(
+        string lpFileName,
+        uint dwDesiredAccess,
+        uint dwShareMode,
+        IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool MoveFileExW(string lpExistingFileName, string? lpNewFileName, uint dwFlags);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern uint QueryDosDeviceW(string lpDeviceName, StringBuilder lpTargetPath, uint ucchMax);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern IntPtr OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, int dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool DuplicateHandle(
+        IntPtr hSourceProcessHandle,
+        IntPtr hSourceHandle,
+        IntPtr hTargetProcessHandle,
+        out IntPtr lpTargetHandle,
+        uint dwDesiredAccess,
+        [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle,
+        uint dwOptions);
+
+    [DllImport("kernel32.dll")]
+    internal static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool QueryFullProcessImageNameW(
+        IntPtr hProcess,
+        uint dwFlags,
+        StringBuilder lpExeName,
+        ref uint lpdwSize);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetTokenInformation(
+        IntPtr TokenHandle,
+        int TokenInformationClass,
+        IntPtr TokenInformation,
+        int TokenInformationLength,
+        out int ReturnLength);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool DeleteObject(IntPtr hObject);
+
+    [DllImport("dwmapi.dll")]
+    internal static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
+
+    // ------------------------------------------------------------- ntdll
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct UNICODE_STRING
+    {
+        public ushort Length;
+        public ushort MaximumLength;
+        public IntPtr Buffer;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX
+    {
+        public IntPtr Object;
+        public IntPtr UniqueProcessId;
+        public IntPtr HandleValue;
+        public uint GrantedAccess;
+        public ushort CreatorBackTraceIndex;
+        public ushort ObjectTypeIndex;
+        public uint HandleAttributes;
+        public uint Reserved;
+    }
+
+    [DllImport("ntdll.dll")]
+    internal static extern int NtQuerySystemInformation(
+        int SystemInformationClass,
+        IntPtr SystemInformation,
+        int SystemInformationLength,
+        out int ReturnLength);
+
+    [DllImport("ntdll.dll")]
+    internal static extern int NtQueryObject(
+        IntPtr Handle,
+        int ObjectInformationClass,
+        IntPtr ObjectInformation,
+        int ObjectInformationLength,
+        out int ReturnLength);
+
+    // ------------------------------------------------------------- privileges
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct LUID
+    {
+        public uint LowPart;
+        public int HighPart;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TOKEN_PRIVILEGES
+    {
+        public uint PrivilegeCount;
+        public LUID Luid;
+        public uint Attributes;
+    }
+
+    // ------------------------------------------------------------- toolhelp / PEB
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    internal struct MODULEENTRY32W
+    {
+        public uint dwSize;
+        public uint th32ModuleID;
+        public uint th32ProcessID;
+        public uint GlblcntUsage;
+        public uint ProccntUsage;
+        public IntPtr modBaseAddr;
+        public uint modBaseSize;
+        public IntPtr hModule;
+
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string szModule;
+
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szExePath;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct PROCESS_BASIC_INFORMATION
+    {
+        public int ExitStatus;
+        public IntPtr PebBaseAddress;
+        public IntPtr AffinityMask;
+        public int BasePriority;
+        public IntPtr UniqueProcessId;
+        public IntPtr InheritedFromUniqueProcessId;
+    }
+
+    // ------------------------------------------------------------- service control
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SERVICE_STATUS
+    {
+        public uint dwServiceType;
+        public uint dwCurrentState;
+        public uint dwControlsAccepted;
+        public uint dwWin32ExitCode;
+        public uint dwServiceSpecificExitCode;
+        public uint dwCheckPoint;
+        public uint dwWaitHint;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SERVICE_STATUS_PROCESS
+    {
+        public uint dwServiceType;
+        public uint dwCurrentState;
+        public uint dwControlsAccepted;
+        public uint dwWin32ExitCode;
+        public uint dwServiceSpecificExitCode;
+        public uint dwCheckPoint;
+        public uint dwWaitHint;
+        public uint dwProcessId;
+        public uint dwServiceFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ENUM_SERVICE_STATUS_PROCESSW
+    {
+        public IntPtr lpServiceName;
+        public IntPtr lpDisplayName;
+        public SERVICE_STATUS_PROCESS ServiceStatusProcess;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct QUERY_SERVICE_CONFIGW
+    {
+        public uint dwServiceType;
+        public uint dwStartType;
+        public uint dwErrorControl;
+        public IntPtr lpBinaryPathName;
+        public IntPtr lpLoadOrderGroup;
+        public uint dwTagId;
+        public IntPtr lpDependencies;
+        public IntPtr lpServiceStartName;
+        public IntPtr lpDisplayName;
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool LookupPrivilegeValueW(
+        string? lpSystemName,
+        string lpName,
+        out LUID lpLuid);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool AdjustTokenPrivileges(
+        IntPtr tokenHandle,
+        [MarshalAs(UnmanagedType.Bool)] bool disableAllPrivileges,
+        ref TOKEN_PRIVILEGES newState,
+        int bufferLength,
+        IntPtr previousState,
+        IntPtr returnLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool Module32FirstW(IntPtr hSnapshot, ref MODULEENTRY32W lpme);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool Module32NextW(IntPtr hSnapshot, ref MODULEENTRY32W lpme);
+
+    [DllImport("ntdll.dll")]
+    internal static extern int NtQueryInformationProcess(
+        IntPtr processHandle,
+        int processInformationClass,
+        IntPtr processInformation,
+        int processInformationLength,
+        out int returnLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool ReadProcessMemory(
+        IntPtr hProcess,
+        IntPtr lpBaseAddress,
+        byte[] lpBuffer,
+        IntPtr nSize,
+        out IntPtr lpNumberOfBytesRead);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern IntPtr OpenSCManagerW(
+        string? lpMachineName,
+        string? lpDatabaseName,
+        uint dwDesiredAccess);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern IntPtr OpenServiceW(
+        IntPtr hSCManager,
+        string lpServiceName,
+        uint dwDesiredAccess);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool CloseServiceHandle(IntPtr hSCObject);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool EnumServicesStatusExW(
+        IntPtr hSCManager,
+        int infoLevel,
+        uint dwServiceType,
+        uint dwServiceState,
+        IntPtr lpServices,
+        int cbBufSize,
+        out int pcbBytesNeeded,
+        out int lpServicesReturned,
+        IntPtr lpResumeHandle,
+        string? pszGroupName);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool QueryServiceConfigW(
+        IntPtr hService,
+        IntPtr lpServiceConfig,
+        int cbBufSize,
+        out int pcbBytesNeeded);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool QueryServiceStatusEx(
+        IntPtr hService,
+        int infoLevel,
+        IntPtr lpBuffer,
+        int cbBufSize,
+        out int pcbBytesNeeded);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool ControlService(
+        IntPtr hService,
+        uint dwControl,
+        ref SERVICE_STATUS lpServiceStatus);
+
+    // ------------------------------------------------------------- helpers
+
+    internal static string FormatWin32Error(int errorCode)
+    {
+        if (errorCode == 0)
+        {
+            return "The operation completed successfully.";
+        }
+
+        try
+        {
+            return new System.ComponentModel.Win32Exception(errorCode).Message + $" (Win32 {errorCode})";
+        }
+        catch
+        {
+            return $"Unknown Windows error (Win32 {errorCode})";
+        }
+    }
+
+    internal static string StripLongPathPrefix(string path)
+    {
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            return path.Substring(4);
+        }
+
+        if (path.StartsWith(@"\\.\", StringComparison.Ordinal))
+        {
+            return path.Substring(4);
+        }
+
+        return path;
+    }
+}
