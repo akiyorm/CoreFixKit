@@ -19,6 +19,11 @@ public sealed class DependencyAuditService
     private static HashSet<string> LoadKnownDlls()
     {
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // ntdll.dll is mapped by the kernel into every process before KnownDLLs is
+        // consulted, so it must always be treated as a system DLL.
+        set.Add("ntdll.dll");
+
         try
         {
             using RegistryKey? key = Registry.LocalMachine.OpenSubKey(
@@ -28,6 +33,13 @@ public sealed class DependencyAuditService
             {
                 foreach (string valName in key.GetValueNames())
                 {
+                    // DllDirectory / DllDirectory32 hold directory paths, not DLL names.
+                    if (valName.Equals("DllDirectory", StringComparison.OrdinalIgnoreCase) ||
+                        valName.Equals("DllDirectory32", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
                     if (key.GetValue(valName) is string dllName && !string.IsNullOrWhiteSpace(dllName))
                     {
                         set.Add(Path.GetFileName(dllName).Trim());
@@ -43,12 +55,21 @@ public sealed class DependencyAuditService
                 "kernel32.dll", "kernelbase.dll", "user32.dll", "gdi32.dll", "gdiplus.dll",
                 "advapi32.dll", "ole32.dll", "oleaut32.dll", "shell32.dll", "shlwapi.dll",
                 "shcore.dll", "combase.dll", "rpcrt4.dll", "sechost.dll", "ws2_32.dll",
-                "msvcrt.dll", "imm32.dll", "msctf.dll", "comdlg32.dll", "psapi.dll"
+                "msvcrt.dll", "imm32.dll", "msctf.dll", "comdlg32.dll", "psapi.dll",
+                "ntdll.dll"
             };
             foreach (string d in defaults) set.Add(d);
         }
         return set;
     }
+
+    /// <summary>
+    /// Virtual API Set contracts (api-ms-*, ext-ms-*) are resolved by the OS schema,
+    /// not by a file on disk, so a missing file is never a real defect.
+    /// </summary>
+    private static bool IsVirtualApiSet(string dllName)
+        => dllName.StartsWith("api-ms-", StringComparison.OrdinalIgnoreCase) ||
+           dllName.StartsWith("ext-ms-", StringComparison.OrdinalIgnoreCase);
 
     public DependencyAuditResult Audit(string inputPath, string? explicitExe = null)
     {
@@ -191,8 +212,7 @@ public sealed class DependencyAuditService
                 }
 
                 // Handle Virtual API Sets
-                if (dllName.StartsWith("api-ms-win-", StringComparison.OrdinalIgnoreCase) ||
-                    dllName.StartsWith("ext-ms-win-", StringComparison.OrdinalIgnoreCase))
+                if (IsVirtualApiSet(dllName))
                 {
                     result.ApiSetCount++;
                     if (dllName.StartsWith("api-ms-win-crt-", StringComparison.OrdinalIgnoreCase))
