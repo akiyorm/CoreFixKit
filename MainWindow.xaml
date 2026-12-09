@@ -1,4 +1,4 @@
-<Window x:Class="WhyCantIDelete.MainWindow"
+﻿<Window x:Class="WhyCantIDelete.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="CoreFixKit"
@@ -1113,7 +1113,7 @@
                                            Foreground="{StaticResource TextMutedBrush}">
                                     <Run Text="CoreFixKit " />
                                     <Run Text="{Binding CurrentVersionText, Mode=OneWay}" />
-                                    <Run Text=" · SeDebugPrivilege engine · Restart Manager + NT handles" />
+                                    <Run Text=" · SeDebugPrivilege engine · Restart Manager + NT handles · by akiyorm" />
                                 </TextBlock>
                             </StackPanel>
                         </ScrollViewer>
@@ -1284,7 +1284,7 @@
                                             </StackPanel>
                                             <TextBlock Text="{Binding BaseVersion, StringFormat='Version {0}'}" Margin="0,9,0,0" FontSize="13" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
                                             <TextBlock Text="{Binding UpdateStatusText}" Margin="0,3,0,0" FontSize="10.5" Foreground="{StaticResource AccentBlueBrush}" TextWrapping="Wrap" />
-                                            <TextBlock Text="CoreFixKit checks GitHub Releases for new versions." Margin="0,5,0,0" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" />
+                                            <TextBlock Text="CoreFixKit checks GitHub Releases for new versions by akiyorm." Margin="0,5,0,0" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0">
                                             <Button x:Name="UpdateCheckButton" Style="{StaticResource GhostButton}" Height="32" Padding="12,0" IsEnabled="{Binding IsUpdateIdle}" Click="CheckUpdates_Click">
