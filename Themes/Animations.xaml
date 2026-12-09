@@ -187,8 +187,32 @@
         <DoubleAnimation Storyboard.TargetName="CoreRadarHalo" Storyboard.TargetProperty="Opacity" From="0.35" To="0.75" Duration="0:0:2.8" AutoReverse="True" RepeatBehavior="Forever" />
     </Storyboard>
 
+    <Storyboard x:Key="CoreEmblemIdle" Timeline.DesiredFrameRate="60">
+        <DoubleAnimation Storyboard.TargetName="CoreEmblemFloat" Storyboard.TargetProperty="Y" From="1.5" To="-2.5" Duration="0:0:3.8" AutoReverse="True" RepeatBehavior="Forever">
+            <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut" /></DoubleAnimation.EasingFunction>
+        </DoubleAnimation>
+        <DoubleAnimation Storyboard.TargetName="CoreEmblemScale" Storyboard.TargetProperty="ScaleX" From="1" To="1.025" Duration="0:0:4.6" AutoReverse="True" RepeatBehavior="Forever">
+            <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut" /></DoubleAnimation.EasingFunction>
+        </DoubleAnimation>
+        <DoubleAnimation Storyboard.TargetName="CoreEmblemScale" Storyboard.TargetProperty="ScaleY" From="1" To="1.025" Duration="0:0:4.6" AutoReverse="True" RepeatBehavior="Forever">
+            <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut" /></DoubleAnimation.EasingFunction>
+        </DoubleAnimation>
+        <DoubleAnimation Storyboard.TargetName="CoreEmblemInner" Storyboard.TargetProperty="Opacity" From="0.6" To="0.95" Duration="0:0:3.2" AutoReverse="True" RepeatBehavior="Forever">
+            <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut" /></DoubleAnimation.EasingFunction>
+        </DoubleAnimation>
+        <DoubleAnimation Storyboard.TargetName="CoreEmblemDot" Storyboard.TargetProperty="Opacity" From="0.65" To="1" Duration="0:0:2.4" AutoReverse="True" RepeatBehavior="Forever">
+            <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut" /></DoubleAnimation.EasingFunction>
+        </DoubleAnimation>
+    </Storyboard>
+
     <Storyboard x:Key="ParticleAmbient" Timeline.DesiredFrameRate="60">
-        <DoubleAnimation Storyboard.TargetName="ParticleLayer" Storyboard.TargetProperty="Opacity" From="0.08" To="0.16" Duration="0:0:3.8" AutoReverse="True" RepeatBehavior="Forever">
+        <DoubleAnimation Storyboard.TargetName="ParticleLayer" Storyboard.TargetProperty="Opacity" From="0.42" To="0.62" Duration="0:0:3.8" AutoReverse="True" RepeatBehavior="Forever">
+            <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut" /></DoubleAnimation.EasingFunction>
+        </DoubleAnimation>
+        <DoubleAnimation Storyboard.TargetName="ParticleDrift" Storyboard.TargetProperty="X" From="-4" To="4" Duration="0:0:16" AutoReverse="True" RepeatBehavior="Forever">
+            <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut" /></DoubleAnimation.EasingFunction>
+        </DoubleAnimation>
+        <DoubleAnimation Storyboard.TargetName="ParticleDrift" Storyboard.TargetProperty="Y" From="-2" To="2" Duration="0:0:21" AutoReverse="True" RepeatBehavior="Forever">
             <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut" /></DoubleAnimation.EasingFunction>
         </DoubleAnimation>
     </Storyboard>

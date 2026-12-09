@@ -45,6 +45,7 @@ public partial class MainWindow : Window
     private Storyboard? _coreRadarOuter;
     private Storyboard? _coreRadarInner;
     private Storyboard? _coreRadarHalo;
+    private Storyboard? _coreEmblemIdle;
     private Storyboard? _particleAmbient;
 
     private CancellationTokenSource? _scanCts;
@@ -88,8 +89,10 @@ public partial class MainWindow : Window
         _coreRadarOuter = (Storyboard)FindResource("CoreRadarOuter");
         _coreRadarInner = (Storyboard)FindResource("CoreRadarInner");
         _coreRadarHalo = (Storyboard)FindResource("CoreRadarHalo");
+        _coreEmblemIdle = (Storyboard)FindResource("CoreEmblemIdle");
         _particleAmbient = (Storyboard)FindResource("ParticleAmbient");
         StartCoreRadar();
+        _coreEmblemIdle.Begin(this, true);
         _particleAmbient.Begin(this, true);
         _adminDragTimer.Tick += AdminDragTimer_Tick;
 
@@ -321,6 +324,8 @@ public partial class MainWindow : Window
                 bool forward = (int)page > (int)_viewModel.CurrentPage;
                 double direction = forward ? 1 : -1;
 
+                SlideParticles(direction);
+
                 newPage.Visibility = Visibility.Visible;
                 newPage.BeginAnimation(UIElement.OpacityProperty, null);
                 newPage.Opacity = 0;
@@ -373,6 +378,36 @@ public partial class MainWindow : Window
         };
 
         target.BeginAnimation(property, animation);
+    }
+
+    /// <summary>
+    /// Gives the ambient particle field a short directional "whoosh": particles
+    /// glide towards the destination page, then settle back like a soft motion blur.
+    /// </summary>
+    private void SlideParticles(double direction)
+    {
+        if (ParticleSlide is null)
+        {
+            return;
+        }
+
+        var slide = new DoubleAnimationUsingKeyFrames
+        {
+            Duration = TimeSpan.FromMilliseconds(900),
+            FillBehavior = FillBehavior.Stop
+        };
+
+        slide.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        slide.KeyFrames.Add(new EasingDoubleKeyFrame(
+            direction * 22,
+            KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(190)),
+            new CubicEase { EasingMode = EasingMode.EaseOut }));
+        slide.KeyFrames.Add(new EasingDoubleKeyFrame(
+            0,
+            KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(900)),
+            new SineEase { EasingMode = EasingMode.EaseInOut }));
+
+        ParticleSlide.BeginAnimation(TranslateTransform.XProperty, slide, HandoffBehavior.SnapshotAndReplace);
     }
 
     private void UpdateChrome()
