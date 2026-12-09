@@ -1,7 +1,9 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using WhyCantIDelete.Models.CoreFix;
 using WhyCantIDelete.Services.CoreFix;
 using Xunit;
@@ -122,6 +124,203 @@ public sealed class DependencyAuditTests
         Assert.Contains("Corrupt", finding.StatusTitle, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void SyntheticPe32PlusDelayLoadsAreParsedSeparatelyFromEagerImports()
+    {
+        Assert.True(
+            File.Exists(@"C:\Windows\System32\dbghelp.dll"),
+            "C:\\Windows\\System32\\dbghelp.dll must exist on a Windows 11 host.");
+
+        string path = WriteSyntheticDelayLoadPe();
+
+        try
+        {
+            PeImageInfo image = PeBinaryParser.Parse(path);
+
+            Assert.Null(image.Error);
+            Assert.True(image.IsValid);
+            Assert.Equal(PeArchitecture.X64, image.Architecture);
+
+            // Data Directory #1 only.
+            Assert.Contains("kernel32.dll", image.ImportModules, StringComparer.OrdinalIgnoreCase);
+            Assert.DoesNotContain("dbghelp.dll", image.ImportModules, StringComparer.OrdinalIgnoreCase);
+            Assert.DoesNotContain(
+                "missing_delay_plugin_xyz.dll",
+                image.ImportModules,
+                StringComparer.OrdinalIgnoreCase);
+
+            // Data Directory #13 only, in descriptor order.
+            Assert.Equal(
+                new[] { "dbghelp.dll", "missing_delay_plugin_xyz.dll" },
+                image.DelayLoadModules,
+                StringComparer.OrdinalIgnoreCase);
+
+            DependencyAuditResult result = Audit(path);
+
+            Assert.True(result.Success);
+            Assert.Null(result.Error);
+            Assert.Equal(1, result.MissingCount);
+            Assert.Equal(1, result.ProblemCount);
+            Assert.Equal(2, result.DelayLoadCount);
+            Assert.Equal(1, result.DelayLoadProblemCount);
+
+            DependencyFinding dbghelp = Assert.Single(
+                result.Findings,
+                finding => string.Equals(finding.DllName, "dbghelp.dll", StringComparison.OrdinalIgnoreCase));
+
+            Assert.Equal(DependencyStatus.OkSystem, dbghelp.Status);
+            Assert.True(dbghelp.IsDelayLoad);
+            Assert.StartsWith("[Delay-Load] ", dbghelp.DetailText, StringComparison.Ordinal);
+
+            DependencyFinding missingPlugin = Assert.Single(
+                result.Findings,
+                finding => string.Equals(
+                    finding.DllName,
+                    "missing_delay_plugin_xyz.dll",
+                    StringComparison.OrdinalIgnoreCase));
+
+            Assert.Equal(DependencyStatus.Missing, missingPlugin.Status);
+            Assert.True(missingPlugin.IsDelayLoad);
+            Assert.StartsWith("[Delay-Load] ", missingPlugin.DetailText, StringComparison.Ordinal);
+
+            DependencyFinding kernel32 = Assert.Single(
+                result.Findings,
+                finding => string.Equals(finding.DllName, "kernel32.dll", StringComparison.OrdinalIgnoreCase));
+
+            Assert.False(kernel32.IsDelayLoad);
+            Assert.DoesNotContain("[Delay-Load]", kernel32.DetailText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(@"C:\Windows\System32\notepad.exe")]
+    [InlineData(@"C:\Windows\SysWOW64\cmd.exe")]
+    public void RealWindowsDelayLoadsProduceNoFalsePositives(string target)
+    {
+        Assert.True(File.Exists(target), target + " must exist on a Windows 11 host.");
+
+        PeImageInfo image = PeBinaryParser.Parse(target);
+        Assert.True(image.IsValid);
+        Assert.NotEmpty(image.DelayLoadModules);
+
+        // Delay-load edges must never duplicate the eager import list.
+        Assert.All(
+            image.DelayLoadModules,
+            module => Assert.DoesNotContain(
+                image.ImportModules,
+                eager => string.Equals(eager, module, StringComparison.OrdinalIgnoreCase)));
+
+        DependencyAuditResult result = Audit(target);
+
+        Assert.True(result.Success);
+        Assert.Equal(0, result.MissingCount);
+        Assert.Equal(0, result.ProblemCount);
+        Assert.Equal(0, result.DelayLoadProblemCount);
+        Assert.True(result.DelayLoadCount > 0);
+
+        Assert.All(
+            result.Findings.Where(finding => finding.IsDelayLoad),
+            finding =>
+            {
+                Assert.False(finding.HasProblem, finding.DllName + " was reported as " + finding.Status);
+                Assert.StartsWith("[Delay-Load] ", finding.DetailText, StringComparison.Ordinal);
+            });
+    }
+
     private static DependencyAuditResult Audit(string target)
         => new DependencyAuditService().Audit(target);
+
+    /// <summary>
+    /// Builds a minimal but structurally valid PE32+ (x64) image that eagerly imports
+    /// kernel32.dll and delay-loads dbghelp.dll plus one DLL that does not exist anywhere.
+    /// Layout: DOS stub @0x00, PE header @0x80, optional header @0x98 (240 bytes),
+    /// one .rdata section (RVA 0x1000, raw 0x200, 0x400 bytes).
+    /// </summary>
+    private static string WriteSyntheticDelayLoadPe()
+    {
+        const int peOffset = 0x80;
+        const int optionalSize = 240;
+        const int optionalOffset = peOffset + 24;
+        const int sectionTableOffset = optionalOffset + optionalSize;
+        const int rawDataOffset = 0x200;
+        const int rdataRva = 0x1000;
+        const int rdataSize = 0x400;
+
+        byte[] image = new byte[rawDataOffset + rdataSize];
+
+        void WriteU16(int offset, ushort value)
+            => BinaryPrimitives.WriteUInt16LittleEndian(image.AsSpan(offset, 2), value);
+
+        void WriteU32(int offset, uint value)
+            => BinaryPrimitives.WriteUInt32LittleEndian(image.AsSpan(offset, 4), value);
+
+        void WriteU64(int offset, ulong value)
+            => BinaryPrimitives.WriteUInt64LittleEndian(image.AsSpan(offset, 8), value);
+
+        void WriteAscii(int offset, string text)
+        {
+            byte[] bytes = Encoding.ASCII.GetBytes(text);
+            Buffer.BlockCopy(bytes, 0, image, offset, bytes.Length);
+            image[offset + bytes.Length] = 0;
+        }
+
+        // DOS header + PE signature + IMAGE_FILE_HEADER.
+        WriteU16(0x00, 0x5A4D);
+        WriteU32(0x3C, peOffset);
+        WriteU32(peOffset, 0x00004550);
+        WriteU16(peOffset + 4, 0x8664);
+        WriteU16(peOffset + 6, 1);
+        WriteU16(peOffset + 20, optionalSize);
+
+        // IMAGE_OPTIONAL_HEADER64.
+        WriteU16(optionalOffset, 0x020B);
+        WriteU64(optionalOffset + 24, 0x140000000UL);
+        WriteU32(optionalOffset + 60, rawDataOffset);
+        WriteU16(optionalOffset + 68, 3);
+        WriteU32(optionalOffset + 108, 16);
+
+        int directories = optionalOffset + 112;
+
+        // Data Directory #1 (eager import): one descriptor + terminator.
+        WriteU32(directories + (1 * 8), rdataRva + 0x80);
+        WriteU32(directories + (1 * 8) + 4, 40);
+
+        // Data Directory #13 (delay import): two descriptors + terminator.
+        WriteU32(directories + (13 * 8), rdataRva);
+        WriteU32(directories + (13 * 8) + 4, 96);
+
+        // Single .rdata section header.
+        WriteAscii(sectionTableOffset, ".rdata");
+        WriteU32(sectionTableOffset + 8, rdataSize);
+        WriteU32(sectionTableOffset + 12, rdataRva);
+        WriteU32(sectionTableOffset + 16, rdataSize);
+        WriteU32(sectionTableOffset + 20, rawDataOffset);
+
+        void WriteDelayDescriptor(int offset, uint nameRva)
+        {
+            WriteU32(offset, 1); // grAttrs bit 0 -> RVA-based descriptor
+            WriteU32(offset + 0x04, nameRva);
+        }
+
+        WriteDelayDescriptor(rawDataOffset, rdataRva + 0x120);
+        WriteDelayDescriptor(rawDataOffset + 32, rdataRva + 0x140);
+
+        // Eager descriptor: Name at +12, thunk tables left at zero.
+        WriteU32(rawDataOffset + 0x80 + 12, rdataRva + 0x100);
+
+        WriteAscii(rawDataOffset + 0x100, "kernel32.dll");
+        WriteAscii(rawDataOffset + 0x120, "dbghelp.dll");
+        WriteAscii(rawDataOffset + 0x140, "missing_delay_plugin_xyz.dll");
+
+        string path = Path.Combine(
+            Path.GetTempPath(),
+            "corefixkit-delayload-" + Guid.NewGuid().ToString("N") + ".exe");
+
+        File.WriteAllBytes(path, image);
+        return path;
+    }
 }

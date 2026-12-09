@@ -176,19 +176,21 @@ public sealed class DependencyAuditService
         // Check ucrtbase in target arch system dir
         bool ucrtbaseExists = File.Exists(Path.Combine(sysDir, "ucrtbase.dll"));
 
-        // Walk dependencies recursively with cycle detection
+        // Walk dependencies recursively with cycle detection. Each queue entry remembers whether
+        // its parent chain was reachable only through delay-load edges, so every discovery below
+        // it can be labelled correctly.
         var findingsMap = new Dictionary<string, DependencyFinding>(StringComparer.OrdinalIgnoreCase);
-        var visitedDllFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var queue = new Queue<(string DllOrExePath, PeImageInfo PeInfo)>();
+        var visitedDllFiles = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var queue = new Queue<(string DllOrExePath, PeImageInfo PeInfo, bool IsDelayOnly)>();
 
-        queue.Enqueue((targetExe, rootPe));
+        queue.Enqueue((targetExe, rootPe, false));
 
         while (queue.Count > 0)
         {
-            var (currentFilePath, currentPe) = queue.Dequeue();
+            var (currentFilePath, currentPe, currentIsDelayOnly) = queue.Dequeue();
             string currentFileName = Path.GetFileName(currentFilePath);
 
-            foreach (string importMod in currentPe.ImportModules)
+            foreach ((string importMod, bool edgeIsDelayLoad) in EnumerateImports(currentPe, currentIsDelayOnly))
             {
                 string dllName = importMod.Trim();
                 if (string.IsNullOrWhiteSpace(dllName)) continue;
@@ -198,9 +200,17 @@ public sealed class DependencyAuditService
                     finding = new DependencyFinding
                     {
                         DllName = dllName,
-                        ExpectedArchitecture = targetArch
+                        ExpectedArchitecture = targetArch,
+                        IsDelayLoad = edgeIsDelayLoad
                     };
                     findingsMap[dllName] = finding;
+                }
+                else if (!edgeIsDelayLoad)
+                {
+                    // An eager import always wins: a missing eager import stops the process
+                    // before main(), while the same DLL reached through a delay-load edge
+                    // only fails on demand.
+                    finding.IsDelayLoad = false;
                 }
 
                 finding.RequiredBy.Add(currentFileName);
@@ -256,14 +266,15 @@ public sealed class DependencyAuditService
                 {
                     AuditFoundDll(finding, localPath, targetArch, isLocal: true);
                     if (finding.Status == DependencyStatus.OkLocal &&
-                        visitedDllFiles.Add(localPath))
+                        ShouldTraverseLocalDll(visitedDllFiles, localPath, edgeIsDelayLoad))
                     {
-                        // Recursively audit valid local DLL dependencies
+                        // Recursively audit valid local DLL dependencies with the same
+                        // eager/delay-load propagation rule.
                         PeImageInfo localPe = PeBinaryParser.Parse(localPath);
                         if (localPe.IsValid)
                         {
                             result.LocalDependencyCount++;
-                            queue.Enqueue((localPath, localPe));
+                            queue.Enqueue((localPath, localPe, edgeIsDelayLoad));
                         }
                     }
                     continue;
@@ -320,6 +331,8 @@ public sealed class DependencyAuditService
             result.Findings.Add(finding);
         }
 
+        result.DelayLoadCount = result.Findings.Count(finding => finding.IsDelayLoad);
+
         // Run installed runtimes inventory
         try
         {
@@ -333,6 +346,50 @@ public sealed class DependencyAuditService
         result.Duration = DateTime.UtcNow - start;
         result.Success = true;
         return result;
+    }
+
+    /// <summary>
+    /// Enumerates every import edge of one module together with its eager/delay classification.
+    /// Standard imports inherit the parent's delay-only state, while Data Directory #13 entries
+    /// are always delay-loaded.
+    /// </summary>
+    private static IEnumerable<(string Module, bool IsDelayLoad)> EnumerateImports(
+        PeImageInfo pe,
+        bool parentIsDelayOnly)
+    {
+        foreach (string module in pe.ImportModules)
+        {
+            yield return (module, parentIsDelayOnly);
+        }
+
+        foreach (string module in pe.DelayLoadModules)
+        {
+            yield return (module, true);
+        }
+    }
+
+    /// <summary>
+    /// Local DLL traversal guard. A delay-only visit is upgraded once when the same file is
+    /// later reached through an eager edge, so its own imports are not mislabelled.
+    /// </summary>
+    private static bool ShouldTraverseLocalDll(
+        Dictionary<string, bool> visited,
+        string localPath,
+        bool edgeIsDelayLoad)
+    {
+        if (!visited.TryGetValue(localPath, out bool alreadyEager))
+        {
+            visited[localPath] = !edgeIsDelayLoad;
+            return true;
+        }
+
+        if (!alreadyEager && !edgeIsDelayLoad)
+        {
+            visited[localPath] = true;
+            return true;
+        }
+
+        return false;
     }
 
     private static void AuditFoundDll(

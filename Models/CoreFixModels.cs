@@ -110,6 +110,13 @@ public sealed class DependencyFinding
 
     public bool IsLocalFile { get; set; }
 
+    /// <summary>
+    /// True when this dependency is reached only through Data Directory #13
+    /// (IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT), i.e. the loader resolves it on demand
+    /// instead of before process startup. An eager import of the same DLL always wins.
+    /// </summary>
+    public bool IsDelayLoad { get; set; }
+
     public HashSet<string> RequiredBy { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public bool HasProblem => Status is
@@ -166,35 +173,41 @@ public sealed class DependencyFinding
     {
         get
         {
-            if (Status == DependencyStatus.ArchitectureMismatch)
-            {
-                return "Expected: " + ArchitectureText(ExpectedArchitecture) +
-                       " | Found: " + ArchitectureText(FoundArchitecture) +
-                       " at " + (ResolvedPath ?? "unknown path");
-            }
-
-            if (Status == DependencyStatus.CorruptedImage)
-            {
-                return "Invalid or empty PE image at " + (ResolvedPath ?? "unknown path") +
-                       ". Quarantine it, then reinstall the component that owns it.";
-            }
-
-            if (Status == DependencyStatus.Missing)
-            {
-                return Runtime?.IsQuarantineAdvisory == true
-                    ? "Game-bundled library, usually removed by antivirus. Restore it from Windows Security Protection History or verify the game files."
-                    : "Not found in the application folder, " +
-                      (ExpectedArchitecture == PeArchitecture.X86 ? "SysWOW64" : "System32") +
-                      ", the Windows folder or PATH.";
-            }
-
-            if (!string.IsNullOrWhiteSpace(ResolvedPath))
-            {
-                return ResolvedPath!;
-            }
-
-            return "Resolved by the Windows loader.";
+            string detail = BuildDetailText();
+            return IsDelayLoad ? "[Delay-Load] " + detail : detail;
         }
+    }
+
+    private string BuildDetailText()
+    {
+        if (Status == DependencyStatus.ArchitectureMismatch)
+        {
+            return "Expected: " + ArchitectureText(ExpectedArchitecture) +
+                   " | Found: " + ArchitectureText(FoundArchitecture) +
+                   " at " + (ResolvedPath ?? "unknown path");
+        }
+
+        if (Status == DependencyStatus.CorruptedImage)
+        {
+            return "Invalid or empty PE image at " + (ResolvedPath ?? "unknown path") +
+                   ". Quarantine it, then reinstall the component that owns it.";
+        }
+
+        if (Status == DependencyStatus.Missing)
+        {
+            return Runtime?.IsQuarantineAdvisory == true
+                ? "Game-bundled library, usually removed by antivirus. Restore it from Windows Security Protection History or verify the game files."
+                : "Not found in the application folder, " +
+                  (ExpectedArchitecture == PeArchitecture.X86 ? "SysWOW64" : "System32") +
+                  ", the Windows folder or PATH.";
+        }
+
+        if (!string.IsNullOrWhiteSpace(ResolvedPath))
+        {
+            return ResolvedPath!;
+        }
+
+        return "Resolved by the Windows loader.";
     }
 
     public string RemediationText => Runtime?.DisplayName(ExpectedArchitecture)
@@ -279,6 +292,11 @@ public sealed class DependencyAuditResult
     public int LocalDependencyCount { get; set; }
 
     public int ApiSetCount { get; set; }
+
+    /// <summary>Findings that were discovered solely through delay-load import edges.</summary>
+    public int DelayLoadCount { get; set; }
+
+    public int DelayLoadProblemCount => Findings.Count(f => f.HasProblem && f.IsDelayLoad);
 
     public TimeSpan Duration { get; set; }
 

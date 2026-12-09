@@ -52,8 +52,18 @@ public sealed class PeImageInfo
 
     public List<PeImportReference> Imports { get; } = new();
 
-    /// <summary>Unique module names in first-seen order (normal + delay imports).</summary>
+    /// <summary>
+    /// Unique eagerly imported module names in first-seen order (Data Directory #1 only).
+    /// A missing module in this list prevents the process from starting at all.
+    /// </summary>
     public List<string> ImportModules { get; } = new();
+
+    /// <summary>
+    /// Unique module names referenced by Data Directory #13
+    /// (IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT). These are resolved on demand at runtime and
+    /// can never block process startup, so they are tracked separately from eager imports.
+    /// </summary>
+    public List<string> DelayLoadModules { get; } = new();
 
     public string ArchitectureText => Architecture switch
     {
@@ -95,8 +105,10 @@ public static class PeBinaryParser
     private const ushort OptionalMagic64 = 0x020B;
     private const int MaxSections = 96;
     private const int MaxDescriptors = 1024;
+    private const int MaxDelayDescriptors = 4096;
     private const int MaxThunks = 65536;
     private const int MaxNameLength = 512;
+    private const int MaxDelayNameLength = 260;
 
     private readonly record struct Section(
         uint VirtualAddress,
@@ -286,7 +298,7 @@ public static class PeBinaryParser
                 return -1;
             }
 
-            string? ReadAsciiName(uint rva)
+            string? ReadAsciiName(uint rva, int maxLength, bool requirePrintable)
             {
                 long offset = RvaToOffset(rva);
                 if (offset < 0 || offset >= length)
@@ -294,7 +306,7 @@ public static class PeBinaryParser
                     return null;
                 }
 
-                int available = (int)Math.Min(MaxNameLength, length - offset);
+                int available = (int)Math.Min(maxLength, length - offset);
                 byte[]? buffer = reader.Read(offset, available);
 
                 if (buffer is null)
@@ -308,6 +320,21 @@ public static class PeBinaryParser
                     end = buffer.Length;
                 }
 
+                if (requirePrintable)
+                {
+                    // Delay-load names must be printable ASCII; a malformed entry is
+                    // truncated instead of being reported as a bogus module name.
+                    for (int index = 0; index < end; index++)
+                    {
+                        byte value = buffer[index];
+                        if (value < 0x20 || value > 0x7E)
+                        {
+                            end = index;
+                            break;
+                        }
+                    }
+                }
+
                 if (end == 0)
                 {
                     return null;
@@ -317,17 +344,33 @@ public static class PeBinaryParser
                 return string.IsNullOrWhiteSpace(name) ? null : name;
             }
 
-            uint NormalizeDelayRva(uint value)
+            bool TryNormalizeDelayAddress(uint value, bool rvaBased, out uint rva)
             {
+                rva = value;
+
                 if (value == 0)
                 {
-                    return 0;
+                    return false;
                 }
 
-                // Legacy delay-load descriptors store virtual addresses. Convert them back to RVAs.
-                return value >= info.ImageBase && info.ImageBase != 0
-                    ? (uint)(value - info.ImageBase)
-                    : value;
+                // Modern descriptors (grAttrs bit 0 set) already store plain RVAs.
+                if (rvaBased)
+                {
+                    return true;
+                }
+
+                // Legacy VC++ 6.0 descriptors store full virtual addresses. They can only be
+                // converted back to an RVA when the image base fits in 32 bits and the stored
+                // value actually sits inside the image address range.
+                if (info.ImageBase == 0 ||
+                    info.ImageBase > uint.MaxValue ||
+                    value < (uint)info.ImageBase)
+                {
+                    return false;
+                }
+
+                rva = (uint)(value - info.ImageBase);
+                return true;
             }
 
             void WalkThunks(uint thunkRva, string moduleName, bool isDelay)
@@ -386,7 +429,7 @@ public static class PeBinaryParser
                         continue;
                     }
 
-                    string? symbol = ReadAsciiName((uint)value + 2);
+                    string? symbol = ReadAsciiName((uint)value + 2, MaxNameLength, requirePrintable: false);
                     if (!string.IsNullOrWhiteSpace(symbol))
                     {
                         info.Imports.Add(new PeImportReference
@@ -399,7 +442,11 @@ public static class PeBinaryParser
                 }
             }
 
-            void WalkImportDirectory(uint descriptorRva, bool isDelay)
+            void WalkImportDirectory(
+                uint descriptorRva,
+                int descriptorLimit,
+                List<string> modules,
+                bool isDelay)
             {
                 if (descriptorRva == 0)
                 {
@@ -408,7 +455,7 @@ public static class PeBinaryParser
 
                 int descriptorSize = isDelay ? 32 : 20;
 
-                for (int index = 0; index < MaxDescriptors; index++)
+                for (int index = 0; index < descriptorLimit; index++)
                 {
                     long offset = RvaToOffset(descriptorRva + (uint)(index * descriptorSize));
                     if (offset < 0)
@@ -438,11 +485,20 @@ public static class PeBinaryParser
                             return;
                         }
 
+                        // grAttrs bit 0: 1 => RVA-based descriptor, 0 => legacy VA-based.
                         bool rvaBased = (attributes & 1) != 0;
-                        nameRva = rvaBased ? rawName : NormalizeDelayRva(rawName);
+
+                        if (!TryNormalizeDelayAddress(rawName, rvaBased, out nameRva))
+                        {
+                            // Unconvertible legacy address: stop delay-import parsing for
+                            // this image instead of failing the whole PE parse.
+                            return;
+                        }
 
                         uint chosenTable = rawNameTable != 0 ? rawNameTable : rawFirstThunk;
-                        nameTableRva = rvaBased ? chosenTable : NormalizeDelayRva(chosenTable);
+                        nameTableRva = TryNormalizeDelayAddress(chosenTable, rvaBased, out uint tableRva)
+                            ? tableRva
+                            : 0;
                         firstThunkRva = nameTableRva;
                     }
                     else
@@ -461,7 +517,10 @@ public static class PeBinaryParser
                         firstThunkRva = nameTableRva;
                     }
 
-                    string? module = ReadAsciiName(nameRva);
+                    string? module = isDelay
+                        ? ReadAsciiName(nameRva, MaxDelayNameLength, requirePrintable: true)
+                        : ReadAsciiName(nameRva, MaxNameLength, requirePrintable: false);
+
                     if (string.IsNullOrWhiteSpace(module))
                     {
                         continue;
@@ -473,9 +532,9 @@ public static class PeBinaryParser
                         continue;
                     }
 
-                    if (!info.ImportModules.Contains(module, StringComparer.OrdinalIgnoreCase))
+                    if (!modules.Contains(module, StringComparer.OrdinalIgnoreCase))
                     {
-                        info.ImportModules.Add(module);
+                        modules.Add(module);
                     }
 
                     WalkThunks(firstThunkRva, module, isDelay);
@@ -485,8 +544,20 @@ public static class PeBinaryParser
             var importDirectory = Directory(1);
             var delayDirectory = Directory(13);
 
-            WalkImportDirectory(importDirectory.Rva, isDelay: false);
-            WalkImportDirectory(delayDirectory.Rva, isDelay: true);
+            WalkImportDirectory(importDirectory.Rva, MaxDescriptors, info.ImportModules, isDelay: false);
+
+            // Data Directory #13 is optional: an empty entry (or one whose RVA does not map
+            // into any raw section) describes a valid image without delay-load imports.
+            if (delayDirectory.Rva != 0 &&
+                delayDirectory.Size != 0 &&
+                RvaToOffset(delayDirectory.Rva) >= 0)
+            {
+                WalkImportDirectory(
+                    delayDirectory.Rva,
+                    MaxDelayDescriptors,
+                    info.DelayLoadModules,
+                    isDelay: true);
+            }
 
             info.IsValid = true;
             return info;

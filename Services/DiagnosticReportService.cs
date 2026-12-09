@@ -236,6 +236,8 @@ public static class DiagnosticReportService
         AppendKeyValue(builder, "Missing", result.MissingCount.ToString(CultureInfo.InvariantCulture));
         AppendKeyValue(builder, "Architecture mismatch", result.MismatchCount.ToString(CultureInfo.InvariantCulture));
         AppendKeyValue(builder, "Corrupted images", result.CorruptCount.ToString(CultureInfo.InvariantCulture));
+        AppendKeyValue(builder, "Delay-load imports", result.DelayLoadCount.ToString(CultureInfo.InvariantCulture));
+        AppendKeyValue(builder, "Delay-load issues", result.DelayLoadProblemCount.ToString(CultureInfo.InvariantCulture));
 
         AppendSection(builder, "DEPENDENCY FINDINGS");
 
@@ -349,6 +351,8 @@ public static class DiagnosticReportService
             MissingCount = result.MissingCount,
             MismatchCount = result.MismatchCount,
             CorruptCount = result.CorruptCount,
+            DelayLoadCount = result.DelayLoadCount,
+            DelayLoadProblemCount = result.DelayLoadProblemCount,
             Findings = ordered.Select(ToFindingDto).ToList(),
             InstalledRuntimes = result.InstalledRuntimes
                 .Select(runtime => new CoreFixRuntimeItemDto
@@ -446,6 +450,7 @@ public static class DiagnosticReportService
         FoundArchitecture = ArchitectureText(finding.FoundArchitecture),
         ResolvedPath = string.IsNullOrWhiteSpace(finding.ResolvedPath) ? null : finding.ResolvedPath,
         IsLocalFile = finding.IsLocalFile,
+        IsDelayLoad = finding.IsDelayLoad,
         HasProblem = finding.HasProblem,
         DetailText = finding.DetailText,
         RemediationText = finding.RemediationText,
@@ -494,8 +499,15 @@ public static class DiagnosticReportService
 
     private static void AppendFinding(StringBuilder builder, DependencyFinding finding, string tag)
     {
-        builder.Append('[').Append(tag).Append("] ")
-            .Append(finding.DllName)
+        builder.Append('[').Append(tag).Append("] ");
+
+        // Distinguish eager startup blockers from on-demand delay-load dependencies.
+        if (finding.IsDelayLoad)
+        {
+            builder.Append("[Delay-Load] ");
+        }
+
+        builder.Append(finding.DllName)
             .Append("  ·  ")
             .AppendLine(finding.StatusText);
 
@@ -790,6 +802,10 @@ public static class DiagnosticReportService
 
         public int CorruptCount { get; init; }
 
+        public int DelayLoadCount { get; init; }
+
+        public int DelayLoadProblemCount { get; init; }
+
         public List<CoreFixFindingItemDto> Findings { get; init; } = new();
 
         public List<CoreFixRuntimeItemDto> InstalledRuntimes { get; init; } = new();
@@ -811,6 +827,8 @@ public static class DiagnosticReportService
         public string? ResolvedPath { get; init; }
 
         public bool IsLocalFile { get; init; }
+
+        public bool IsDelayLoad { get; init; }
 
         public bool HasProblem { get; init; }
 

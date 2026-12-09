@@ -96,6 +96,74 @@ public sealed class DiagnosticReportTests
     }
 
     [Fact]
+    public void CoreFixReportsTagDelayLoadFindingsAndCountThem()
+    {
+        var audit = new DependencyAuditResult
+        {
+            Success = true,
+            InputPath = @"C:\Apps\sample.exe",
+            InputIsDirectory = false,
+            TargetExecutable = @"C:\Apps\sample.exe",
+            DelayLoadCount = 2,
+            Duration = TimeSpan.FromMilliseconds(50)
+        };
+
+        var resolvedDelay = new DependencyFinding
+        {
+            DllName = "dbghelp.dll",
+            Status = DependencyStatus.OkSystem,
+            ExpectedArchitecture = PeArchitecture.X64,
+            ResolvedPath = @"C:\Windows\System32\dbghelp.dll",
+            IsDelayLoad = true
+        };
+        resolvedDelay.RequiredBy.Add("sample.exe");
+
+        var missingDelay = new DependencyFinding
+        {
+            DllName = "missing_delay_plugin_xyz.dll",
+            Status = DependencyStatus.Missing,
+            ExpectedArchitecture = PeArchitecture.X64,
+            IsDelayLoad = true
+        };
+        missingDelay.RequiredBy.Add("sample.exe");
+
+        audit.Findings.Add(resolvedDelay);
+        audit.Findings.Add(missingDelay);
+
+        Assert.Equal(2, audit.DelayLoadCount);
+        Assert.Equal(1, audit.DelayLoadProblemCount);
+
+        string text = DiagnosticReportService.BuildCoreFixTextReport(audit);
+
+        Assert.Contains("Delay-load imports", text, StringComparison.Ordinal);
+        Assert.Contains("Delay-load issues", text, StringComparison.Ordinal);
+        Assert.Contains("[Delay-Load] dbghelp.dll", text, StringComparison.Ordinal);
+        Assert.Contains("[Delay-Load] missing_delay_plugin_xyz.dll", text, StringComparison.Ordinal);
+
+        string json = DiagnosticReportService.BuildCoreFixJsonReport(audit);
+
+        using JsonDocument document = JsonDocument.Parse(json);
+        JsonElement root = document.RootElement;
+
+        Assert.Equal(2, root.GetProperty("DelayLoadCount").GetInt32());
+        Assert.Equal(1, root.GetProperty("DelayLoadProblemCount").GetInt32());
+
+        JsonElement delayFindings = root.GetProperty("Findings");
+        Assert.Equal(2, delayFindings.GetArrayLength());
+
+        foreach (JsonElement finding in delayFindings.EnumerateArray())
+        {
+            Assert.True(finding.GetProperty("IsDelayLoad").GetBoolean());
+            Assert.StartsWith(
+                "[Delay-Load] ",
+                finding.GetProperty("DetailText").GetString(),
+                StringComparison.Ordinal);
+        }
+
+        AssertForbiddenKeysAbsent(root);
+    }
+
+    [Fact]
     public void SuggestedFileNameSanitizesInvalidPathCharacters()
     {
         string name = DiagnosticReportService.BuildSuggestedFileName(
