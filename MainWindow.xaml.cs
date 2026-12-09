@@ -181,7 +181,12 @@ public partial class MainWindow : Window
 
         DeleteFixPageView.ResetOrbState();
 
-        if (!string.IsNullOrWhiteSpace(App.StartupPath))
+        if (!string.IsNullOrWhiteSpace(App.CoreFixStartupPath))
+        {
+            await NavigateAsync(AppPage.CoreFixLib, animate: false);
+            await CoreFixLibPageView.LoadAndAnalyzePath(App.CoreFixStartupPath);
+        }
+        else if (!string.IsNullOrWhiteSpace(App.StartupPath))
         {
             await DeleteFixPageView.LoadAndInspectPath(App.StartupPath);
         }

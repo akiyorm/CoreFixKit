@@ -491,15 +491,30 @@ public partial class CoreFixLibView : UserControl
 
     private void CoreQuarantine_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: DependencyFinding finding } && !string.IsNullOrWhiteSpace(finding.ResolvedPath))
+        if (sender is not Button { Tag: DependencyFinding finding } || string.IsNullOrWhiteSpace(finding.ResolvedPath))
         {
-            OperationOutcome outcome = DependencyAuditService.QuarantineBadDll(finding.ResolvedPath);
-            ToastRequested?.Invoke(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
-            DependencyAuditResult? result = _coreResult;
-            if (outcome.Success && result is not null)
-            {
-                _ = AuditCoreAsync(result.InputPath, result.TargetExecutable);
-            }
+            return;
+        }
+
+        var dialog = new Dialogs.QuarantineConfirmDialog(finding.ResolvedPath);
+        Window? owner = Window.GetWindow(this);
+        if (owner is not null)
+        {
+            dialog.Owner = owner;
+        }
+
+        if (dialog.ShowDialog() != true)
+        {
+            ToastRequested?.Invoke("Quarantine was cancelled.", StatusKind.Warning);
+            return;
+        }
+
+        OperationOutcome outcome = DependencyAuditService.QuarantineBadDll(finding.ResolvedPath);
+        ToastRequested?.Invoke(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
+        DependencyAuditResult? result = _coreResult;
+        if (outcome.Success && result is not null)
+        {
+            _ = AuditCoreAsync(result.InputPath, result.TargetExecutable);
         }
     }
 
@@ -570,17 +585,15 @@ public partial class CoreFixLibView : UserControl
     private void RequestElevation(string componentName)
     {
         Window? owner = Window.GetWindow(this);
+        var dialog = new Dialogs.ElevationPromptDialog(componentName);
 
-        const string caption = "CoreFixKit — Administrator required";
-        string message =
-            componentName + " has to be installed by an elevated process.\n\n" +
-            "CoreFixKit will restart with Administrator rights and keep the current target binary. Continue?";
+        if (owner is not null)
+        {
+            dialog.Owner = owner;
+        }
 
-        MessageBoxResult answer = owner is null
-            ? MessageBox.Show(message, caption, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
-            : MessageBox.Show(owner, message, caption, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
-
-        if (answer != MessageBoxResult.Yes)
+        bool? confirmed = dialog.ShowDialog();
+        if (confirmed != true)
         {
             ToastRequested?.Invoke("Administrator elevation was cancelled.", StatusKind.Warning);
             return;
@@ -598,7 +611,8 @@ public partial class CoreFixLibView : UserControl
             string? target = _coreResult?.TargetExecutable;
             if (!string.IsNullOrWhiteSpace(target))
             {
-                startInfo.Arguments = "\"" + target + "\"";
+                // Relaunch must return to CoreFixLib with the inspected target, not trigger a DeleteFix scan.
+                startInfo.Arguments = "--corefix-target \"" + target + "\"";
             }
 
             Process.Start(startInfo);
@@ -626,6 +640,23 @@ public partial class CoreFixLibView : UserControl
         if (string.IsNullOrWhiteSpace(url))
         {
             ToastRequested?.Invoke("This component has no official download page.", StatusKind.Warning);
+            return;
+        }
+
+        string pageName = finding.Runtime is null
+            ? "Official download page"
+            : finding.Runtime.FamilyName + " download page";
+
+        var dialog = new Dialogs.ExternalLinkPromptDialog(pageName, url);
+        Window? owner = Window.GetWindow(this);
+        if (owner is not null)
+        {
+            dialog.Owner = owner;
+        }
+
+        if (dialog.ShowDialog() != true)
+        {
+            ToastRequested?.Invoke("Opening the download page was cancelled.", StatusKind.Warning);
             return;
         }
 

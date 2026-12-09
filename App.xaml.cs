@@ -11,6 +11,9 @@ public partial class App : Application
     /// <summary>Path passed by the Explorer context menu or command line, if any.</summary>
     public static string? StartupPath { get; private set; }
 
+    /// <summary>Target passed by an elevated CoreFixLib relaunch; must open in CoreFixLib, not DeleteFix.</summary>
+    public static string? CoreFixStartupPath { get; private set; }
+
     protected override void OnStartup(StartupEventArgs e)
     {
         if (e.Args.Length > 0 &&
@@ -40,7 +43,8 @@ public partial class App : Application
             return;
         }
 
-        StartupPath = ParseStartupPath(e.Args);
+        CoreFixStartupPath = ParseCoreFixStartupPath(e.Args);
+        StartupPath = CoreFixStartupPath is null ? ParseStartupPath(e.Args) : null;
         AttachGlobalExceptionHandlers();
         Services.PrivilegeManager.EnsureDebugPrivilege();
         base.OnStartup(e);
@@ -48,6 +52,45 @@ public partial class App : Application
         var window = new MainWindow();
         MainWindow = window;
         window.Show();
+    }
+
+    private static string? ParseCoreFixStartupPath(string[] args)
+    {
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (!string.Equals(args[i], "--corefix-target", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (i + 1 >= args.Length)
+            {
+                return null;
+            }
+
+            string candidate = args[i + 1].Trim().Trim('"');
+
+            if (string.IsNullOrWhiteSpace(candidate))
+            {
+                return null;
+            }
+
+            try
+            {
+                if (File.Exists(candidate) || Directory.Exists(candidate))
+                {
+                    return candidate;
+                }
+            }
+            catch
+            {
+                // Invalid characters: ignore this argument.
+            }
+
+            return candidate;
+        }
+
+        return null;
     }
 
     private static string? ParseStartupPath(string[] args)

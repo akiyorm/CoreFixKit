@@ -261,7 +261,8 @@ public sealed class RuntimeInstallerService
 
     /// <summary>
     /// Maps a real installer exit code to an outcome: 0 = installed, 3010/1641 = installed but a
-    /// reboot completes registration, 1638 = a newer or matching version is already present.
+    /// reboot completes registration, 1638 = a newer or matching version is already present,
+    /// 1602 = the user cancelled the installer UI.
     /// </summary>
     internal static OperationOutcome InterpretExitCode(int exitCode) => exitCode switch
     {
@@ -269,6 +270,7 @@ public sealed class RuntimeInstallerService
         3010 => OperationOutcome.Ok("Installed successfully. A system restart may be required to complete registration."),
         1641 => OperationOutcome.Ok("Installed successfully. A system restart may be required to complete registration."),
         1638 => OperationOutcome.Ok("A newer or matching version is already installed."),
+        1602 => OperationOutcome.Fail("Runtime installation was cancelled."),
         _ => OperationOutcome.Fail(
             "Installer exited with code " + exitCode + " (0x" + exitCode.ToString("X") + ").")
     };
