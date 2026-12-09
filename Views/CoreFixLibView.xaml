@@ -122,42 +122,63 @@
                                                 <DataTemplate>
                                                     <Border Background="#101318" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="10" Padding="9" Margin="0,0,0,6">
                                                         <Grid>
-                                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
                                                             <Grid.RowDefinitions>
                                                                 <RowDefinition Height="Auto" />
                                                                 <RowDefinition Height="Auto" />
-                                                                <RowDefinition Height="Auto" />
                                                             </Grid.RowDefinitions>
-                                                            <StackPanel Grid.Row="0" Grid.Column="0">
+
+                                                            <!-- Left column: DLL name, detail, and runtime family line -->
+                                                            <StackPanel Grid.Row="0" Grid.Column="0" VerticalAlignment="Top">
                                                                 <TextBlock Text="{Binding DllName}" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" Foreground="{StaticResource TextPrimaryBrush}" />
                                                                 <TextBlock Text="{Binding DetailText}" Margin="0,3,0,0" TextWrapping="Wrap" FontSize="9" Foreground="{StaticResource TextSecondaryBrush}" />
                                                                 <TextBlock Text="{Binding RemediationText}" Margin="0,3,0,0" TextWrapping="Wrap" FontSize="10" Foreground="{StaticResource AmberTextBrush}" Visibility="{Binding HasRuntime, Converter={StaticResource BoolToVis}}" />
                                                             </StackPanel>
-                                                            <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10,0,0,0">
-                                                                <Border VerticalAlignment="Top" Background="#0E1A22" BorderBrush="#2C4A5C" BorderThickness="1" CornerRadius="6" Padding="5,1"
-                                                                        Visibility="{Binding ShowDelayLoadBadge, Converter={StaticResource BoolToVis}}">
-                                                                    <TextBlock Text="DELAY-LOAD" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="9.5" FontWeight="SemiBold" Foreground="#7DD3FC" />
-                                                                </Border>
-                                                                <Border VerticalAlignment="Top" Background="Transparent" BorderBrush="{Binding StatusBrush}" BorderThickness="1" CornerRadius="6" Padding="6,2" Margin="6,0,0,0">
-                                                                    <TextBlock Text="{Binding StatusText}" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="10.5" FontWeight="SemiBold" Foreground="{Binding StatusBrush}" />
-                                                                </Border>
-                                                            </StackPanel>
-                                                            <WrapPanel Grid.Row="1" Grid.ColumnSpan="2" HorizontalAlignment="Right" Margin="0,7,0,0">
-                                                                <Button Content="{Binding InstallButtonText}" Style="{StaticResource PrimaryPill}" Height="26" Padding="10,0"
-                                                                        Tag="{Binding}" Click="CoreInstallRuntime_Click"
-                                                                        Visibility="{Binding CanInstallRuntime, Converter={StaticResource BoolToVis}}"
-                                                                        IsEnabled="{Binding CanStartInstall}" />
-                                                                <Button Content="Download Page" Style="{StaticResource GhostButton}" Height="26" Padding="9,0" Margin="6,0,0,0"
-                                                                        Tag="{Binding}" Click="CoreOpenDownloadPage_Click"
-                                                                        Visibility="{Binding CanOpenDownloadPage, Converter={StaticResource BoolToVis}}" />
-                                                                <Button Content="Restore Backup" Style="{StaticResource GhostButton}" Height="26" Padding="9,0" Margin="6,0,0,0"
-                                                                        Tag="{Binding}" Click="CoreRestoreQuarantine_Click"
-                                                                        Visibility="{Binding CanRestoreQuarantine, Converter={StaticResource BoolToVis}}" />
-                                                                <Button Content="Quarantine" Style="{StaticResource LinkButton}" Margin="8,0,0,0"
-                                                                        Tag="{Binding}" Click="CoreQuarantine_Click"
-                                                                        Visibility="{Binding CanQuarantine, Converter={StaticResource BoolToVis}}" />
-                                                            </WrapPanel>
-                                                            <Border Grid.Row="2" Grid.ColumnSpan="2" Margin="0,7,0,0" Padding="8,6" CornerRadius="7"
+
+                                                            <!-- Right column: Top-right badges + bottom-right compact action chip -->
+                                                            <Grid Grid.Row="0" Grid.Column="1" Margin="10,0,0,0" HorizontalAlignment="Right">
+                                                                <Grid.RowDefinitions>
+                                                                    <RowDefinition Height="Auto" />
+                                                                    <RowDefinition Height="*" />
+                                                                </Grid.RowDefinitions>
+
+                                                                <StackPanel Grid.Row="0" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                                                    <Border VerticalAlignment="Top" Background="#0E1A22" BorderBrush="#2C4A5C" BorderThickness="1" CornerRadius="6" Padding="5,1"
+                                                                            Visibility="{Binding ShowDelayLoadBadge, Converter={StaticResource BoolToVis}}">
+                                                                        <TextBlock Text="DELAY-LOAD" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="9.5" FontWeight="SemiBold" Foreground="#7DD3FC" />
+                                                                    </Border>
+                                                                    <Border VerticalAlignment="Top" Background="Transparent" BorderBrush="{Binding StatusBrush}" BorderThickness="1" CornerRadius="6" Padding="6,2" Margin="6,0,0,0">
+                                                                        <TextBlock Text="{Binding StatusText}" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="10.5" FontWeight="SemiBold" Foreground="{Binding StatusBrush}" />
+                                                                    </Border>
+                                                                </StackPanel>
+
+                                                                <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,6,0,0">
+                                                                    <Button Content="{Binding InstallButtonText}"
+                                                                            Style="{StaticResource CardActionInstallButton}"
+                                                                            Tag="{Binding}" Click="CoreInstallRuntime_Click"
+                                                                            Visibility="{Binding CanInstallRuntime, Converter={StaticResource BoolToVis}}"
+                                                                            IsEnabled="{Binding CanStartInstall}" />
+                                                                    <Button Content="Download Page"
+                                                                            Style="{StaticResource CardActionSecondaryButton}"
+                                                                            Tag="{Binding}" Click="CoreOpenDownloadPage_Click"
+                                                                            Visibility="{Binding CanOpenDownloadPage, Converter={StaticResource BoolToVis}}" />
+                                                                    <Button Content="Restore Backup"
+                                                                            Style="{StaticResource CardActionSecondaryButton}"
+                                                                            Margin="5,0,0,0"
+                                                                            Tag="{Binding}" Click="CoreRestoreQuarantine_Click"
+                                                                            Visibility="{Binding CanRestoreQuarantine, Converter={StaticResource BoolToVis}}" />
+                                                                    <Button Content="Quarantine"
+                                                                            Style="{StaticResource CardActionQuarantineButton}"
+                                                                            Tag="{Binding}" Click="CoreQuarantine_Click"
+                                                                            Visibility="{Binding CanQuarantine, Converter={StaticResource BoolToVis}}" />
+                                                                </StackPanel>
+                                                            </Grid>
+
+                                                            <!-- Inline real progress bar (only visible while actively installing) -->
+                                                            <Border Grid.Row="1" Grid.ColumnSpan="2" Margin="0,7,0,0" Padding="8,6" CornerRadius="7"
                                                                     Background="#0B1116" BorderBrush="#22303C" BorderThickness="1"
                                                                     Visibility="{Binding IsInstalling, Converter={StaticResource BoolToVis}}">
                                                                 <StackPanel>
