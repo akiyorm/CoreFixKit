@@ -321,6 +321,27 @@
                                                       VerticalAlignment="Center"
                                                       IsChecked="{Binding ConfirmBeforeKill, Mode=TwoWay}" />
                                         </Grid>
+
+                                        <Border Style="{StaticResource Hairline}" />
+
+                                        <Grid Margin="14,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="Windows Explorer Context Menu" Style="{StaticResource SettingsTitle}" />
+                                                <TextBlock Text="Adds 'Inspect with CoreFixKit' to file and folder right-click menus (current user)."
+                                                           Style="{StaticResource SettingsSubtitle}" />
+                                            </StackPanel>
+                                            <CheckBox Grid.Column="1"
+                                                      x:Name="ExplorerContextMenuToggle"
+                                                      Style="{StaticResource ToggleSwitch}"
+                                                      Margin="10,0,0,0"
+                                                      VerticalAlignment="Center"
+                                                      IsChecked="{Binding ExplorerContextMenuEnabled, Mode=TwoWay}"
+                                                      Click="ExplorerContextMenuToggle_Click" />
+                                        </Grid>
                                     </StackPanel>
                                 </Border>
 

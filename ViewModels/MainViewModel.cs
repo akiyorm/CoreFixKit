@@ -362,6 +362,21 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    public bool ExplorerContextMenuEnabled
+    {
+        get => _settings.ExplorerContextMenuEnabled;
+        set
+        {
+            if (_settings.ExplorerContextMenuEnabled == value)
+            {
+                return;
+            }
+
+            _settings.ExplorerContextMenuEnabled = value;
+            OnPropertyChanged();
+        }
+    }
+
     // ------------------------------------------------------------------ updates
 
     public bool IsUpdateBusy

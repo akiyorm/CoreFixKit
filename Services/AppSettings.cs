@@ -19,6 +19,7 @@ public sealed class AppSettings : INotifyPropertyChanged
 
     private bool _sendToRecycleBin = true;
     private bool _confirmBeforeKill = true;
+    private bool _explorerContextMenuEnabled;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -60,6 +61,27 @@ public sealed class AppSettings : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// When true, the per-user Explorer right-click verb is registered in
+    /// <c>HKCU\Software\Classes</c>. Disabled by default: the shell is never
+    /// modified until the user opts in.
+    /// </summary>
+    public bool ExplorerContextMenuEnabled
+    {
+        get => _explorerContextMenuEnabled;
+        set
+        {
+            if (_explorerContextMenuEnabled == value)
+            {
+                return;
+            }
+
+            _explorerContextMenuEnabled = value;
+            Save();
+            OnPropertyChanged();
+        }
+    }
+
     public static AppSettings Load()
     {
         var settings = new AppSettings();
@@ -83,6 +105,7 @@ public sealed class AppSettings : INotifyPropertyChanged
             {
                 settings._sendToRecycleBin = data.SendToRecycleBin;
                 settings._confirmBeforeKill = data.ConfirmBeforeKill;
+                settings._explorerContextMenuEnabled = data.ExplorerContextMenuEnabled;
             }
         }
         catch
@@ -102,7 +125,8 @@ public sealed class AppSettings : INotifyPropertyChanged
             var data = new SettingsData
             {
                 SendToRecycleBin = _sendToRecycleBin,
-                ConfirmBeforeKill = _confirmBeforeKill
+                ConfirmBeforeKill = _confirmBeforeKill,
+                ExplorerContextMenuEnabled = _explorerContextMenuEnabled
             };
 
             File.WriteAllText(SettingsFilePath, JsonSerializer.Serialize(data, SerializerOptions));
@@ -121,5 +145,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         public bool SendToRecycleBin { get; set; } = true;
 
         public bool ConfirmBeforeKill { get; set; } = true;
+
+        public bool ExplorerContextMenuEnabled { get; set; } = false;
     }
 }

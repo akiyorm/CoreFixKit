@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using WhyCantIDelete.Interop;
 using WhyCantIDelete.Models;
 
@@ -186,27 +188,91 @@ public sealed class HandleCloser
         {
             IntPtr currentProcess = NativeMethods.GetCurrentProcess();
 
-            foreach (IntPtr sourceHandle in info.SourceHandles)
+            foreach (IntPtr sourceHandle in info.SourceHandles.Distinct())
             {
                 try
                 {
-                    bool duplicated = NativeMethods.DuplicateHandle(
-                        processHandle,
-                        sourceHandle,
-                        currentProcess,
-                        out IntPtr duplicate,
-                        0,
-                        false,
-                        NativeMethods.DUPLICATE_CLOSE_SOURCE);
+                    // A handle ID captured during the scan can already belong to a different
+                    // object if the target process closed and reused it. Probe first with a
+                    // duplicate that does NOT close the source, verify it, and only then close.
+                    if (!NativeMethods.DuplicateHandle(
+                            processHandle,
+                            sourceHandle,
+                            currentProcess,
+                            out IntPtr probeHandle,
+                            0,
+                            false,
+                            NativeMethods.DUPLICATE_SAME_ACCESS))
+                    {
+                        int firstError = Marshal.GetLastWin32Error();
 
-                    if (!duplicated)
+                        if (!NativeMethods.DuplicateHandle(
+                                processHandle,
+                                sourceHandle,
+                                currentProcess,
+                                out probeHandle,
+                                0,
+                                false,
+                                0))
+                        {
+                            int retryError = Marshal.GetLastWin32Error();
+                            string errorText = NativeMethods.FormatWin32Error(retryError != 0 ? retryError : firstError);
+                            failures.Add($"Handle 0x{sourceHandle.ToInt64():X}: {errorText}");
+                            continue;
+                        }
+                    }
+
+                    string? rejection;
+
+                    try
+                    {
+                        // GetFileType must run first: GetFinalPathNameByHandleW can block
+                        // on pipes and device handles that are not real files.
+                        uint fileType = NativeMethods.GetFileType(probeHandle);
+
+                        if (fileType != NativeMethods.FILE_TYPE_DISK)
+                        {
+                            rejection = "skipped (handle ID was closed or reused for a non-file object)";
+                        }
+                        else if (TryGetHandleFinalPath(probeHandle, out string? resolvedPath) &&
+                                 resolvedPath is not null &&
+                                 info.LockedFiles.Count > 0 &&
+                                 !MatchesLockedFiles(resolvedPath, info.LockedFiles))
+                        {
+                            rejection = $"skipped (handle ID was reused for unrelated file '{resolvedPath}')";
+                        }
+                        else
+                        {
+                            rejection = null;
+                        }
+                    }
+                    finally
+                    {
+                        NativeMethods.CloseHandle(probeHandle);
+                    }
+
+                    if (rejection is not null)
+                    {
+                        failures.Add($"Handle 0x{sourceHandle.ToInt64():X}: {rejection}");
+                        continue;
+                    }
+
+                    // Verification passed: this handle still refers to the scanned target.
+                    if (!NativeMethods.DuplicateHandle(
+                            processHandle,
+                            sourceHandle,
+                            currentProcess,
+                            out IntPtr closeDuplicate,
+                            0,
+                            false,
+                            NativeMethods.DUPLICATE_CLOSE_SOURCE))
                     {
                         int error = Marshal.GetLastWin32Error();
                         failures.Add($"Handle 0x{sourceHandle.ToInt64():X}: {NativeMethods.FormatWin32Error(error)}");
                         continue;
                     }
 
-                    NativeMethods.CloseHandle(duplicate);
+                    NativeMethods.CloseHandle(closeDuplicate);
                     closed++;
                 }
                 catch (Exception ex)
@@ -391,6 +457,76 @@ public sealed class HandleCloser
             outcome.Details.AddRange(failures);
             return outcome;
         }
+    }
+
+    private static bool TryGetHandleFinalPath(IntPtr handle, out string? normalizedPath)
+    {
+        normalizedPath = null;
+        var buffer = new StringBuilder(1024);
+        uint length = NativeMethods.GetFinalPathNameByHandleW(
+            handle,
+            buffer,
+            (uint)buffer.Capacity,
+            0);
+
+        if (length == 0 || length >= buffer.Capacity)
+        {
+            return false;
+        }
+
+        normalizedPath = NormalizeWin32Path(buffer.ToString());
+        return !string.IsNullOrWhiteSpace(normalizedPath);
+    }
+
+    private static string NormalizeWin32Path(string path)
+    {
+        string trimmed = path.Trim();
+        if (trimmed.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+        {
+            return @"\\" + trimmed.Substring(8);
+        }
+
+        if (trimmed.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed.Substring(4);
+        }
+
+        return trimmed;
+    }
+
+    private static bool MatchesLockedFiles(string resolvedPath, IReadOnlyCollection<string> lockedFiles)
+    {
+        if (lockedFiles.Count == 0)
+        {
+            return true;
+        }
+
+        string candidate = NormalizeWin32Path(resolvedPath)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        foreach (string rawLocked in lockedFiles)
+        {
+            if (string.IsNullOrWhiteSpace(rawLocked))
+            {
+                continue;
+            }
+
+            string locked = NormalizeWin32Path(rawLocked)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+            if (string.Equals(candidate, locked, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            string dirPrefix = locked + Path.DirectorySeparatorChar;
+            if (candidate.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static OperationOutcome? ValidateProcessIdentity(LockedProcessInfo info)

@@ -48,6 +48,8 @@ internal static class NativeMethods
     internal const uint DUPLICATE_CLOSE_SOURCE = 0x00000001;
     internal const uint DUPLICATE_SAME_ACCESS = 0x00000002;
 
+    internal const uint FILE_TYPE_DISK = 0x0001;
+
     internal const uint TOKEN_QUERY = 0x00000008;
     internal const int TokenElevationClass = 20;
 
@@ -212,6 +214,16 @@ internal static class NativeMethods
         uint dwDesiredAccess,
         [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle,
         uint dwOptions);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern uint GetFileType(IntPtr hFile);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern uint GetFinalPathNameByHandleW(
+        IntPtr hFile,
+        [Out] StringBuilder lpszFilePath,
+        uint cchFilePath,
+        uint dwFlags);
 
     [DllImport("kernel32.dll")]
     internal static extern IntPtr GetCurrentProcess();

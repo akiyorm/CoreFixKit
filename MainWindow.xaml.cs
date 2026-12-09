@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -10,6 +11,7 @@ using System.Windows.Threading;
 using System.Text;
 using System.Runtime.InteropServices;
 using WhyCantIDelete.Interop;
+using WhyCantIDelete.Models;
 using WhyCantIDelete.Services;
 using WhyCantIDelete.ViewModels;
 
@@ -171,6 +173,7 @@ public partial class MainWindow : Window
         _initialized = true;
 
         UpdatePrivilegeUi();
+        ShellContextMenuService.SyncWithSetting(_settings.ExplorerContextMenuEnabled);
         ReconfigureElevatedDropTarget();
         InstallAdminMouseHook();
         UpdateChrome();
@@ -312,6 +315,30 @@ public partial class MainWindow : Window
         {
             e.Handled = true;
             await DeleteFixPageView.DeletePermanentAsync();
+        }
+
+        if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            if (Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase)
+            {
+                return;
+            }
+
+            if (TryGetClipboardTargetPath(out string clipboardPath, out int itemCount))
+            {
+                e.Handled = true;
+                if (itemCount > 1)
+                {
+                    ShowToast("Multiple clipboard items found; inspecting the first one.", StatusKind.Warning);
+                }
+
+                RouteDroppedPathAsync(clipboardPath);
+            }
+            else
+            {
+                e.Handled = true;
+                ShowToast("Clipboard does not contain a valid file or folder path.", StatusKind.Warning);
+            }
         }
     }
 
@@ -854,7 +881,7 @@ public partial class MainWindow : Window
         return IntPtr.Zero;
     }
 
-    private bool IsDropEnabledPage() => _viewModel.CurrentPage is AppPage.Home or AppPage.CoreFixLib;
+    private bool IsDropEnabledPage() => true;
 
     private void AdminDragTimer_Tick(object? sender, EventArgs e)
     {
@@ -988,7 +1015,7 @@ public partial class MainWindow : Window
         DropOverlay.Visibility = Visibility.Collapsed;
     }
 
-    private async void Window_Drop(object sender, DragEventArgs e)
+    private void Window_Drop(object sender, DragEventArgs e)
     {
         ResetDragOverlay();
 
@@ -1014,14 +1041,8 @@ public partial class MainWindow : Window
             ShowToast("Multiple items were dropped; inspecting the first one.", StatusKind.Warning);
         }
 
-        if (_viewModel.CurrentPage == AppPage.CoreFixLib)
-        {
-            await CoreFixLibPageView.LoadAndAnalyzePath(dropped[0]);
-        }
-        else
-        {
-            await DeleteFixPageView.LoadAndInspectPath(dropped[0]);
-        }
+        // Every page shares one smart router, matching the elevated WM_DROPFILES path.
+        RouteDroppedPathAsync(dropped[0]);
     }
 
     private void UpdateDragState(DragEventArgs e)
@@ -1075,6 +1096,21 @@ public partial class MainWindow : Window
             : "Standard user. Click to restart with Administrator rights.";
 
         DeleteFixPageView.SetElevationIndicator(admin);
+    }
+
+    private void ExplorerContextMenuToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool enabled = _viewModel.ExplorerContextMenuEnabled;
+        OperationOutcome outcome = ShellContextMenuService.SetEnabled(enabled);
+
+        if (!outcome.Success)
+        {
+            _viewModel.ExplorerContextMenuEnabled = !enabled;
+            ShowToast(outcome.Message, StatusKind.Error);
+            return;
+        }
+
+        ShowToast(outcome.Message, StatusKind.Success);
     }
 
     private void AdminPill_Click(object sender, RoutedEventArgs e)
@@ -1229,6 +1265,47 @@ public partial class MainWindow : Window
         {
             return false;
         }
+    }
+
+    private static bool TryGetClipboardTargetPath(out string path, out int itemCount)
+    {
+        path = string.Empty;
+        itemCount = 0;
+
+        try
+        {
+            if (System.Windows.Clipboard.ContainsFileDropList())
+            {
+                System.Collections.Specialized.StringCollection files = System.Windows.Clipboard.GetFileDropList();
+                itemCount = files.Count;
+                if (files.Count > 0 && !string.IsNullOrWhiteSpace(files[0]) && PathExists(files[0]))
+                {
+                    path = files[0]!;
+                    return true;
+                }
+            }
+
+            if (System.Windows.Clipboard.ContainsText())
+            {
+                string raw = System.Windows.Clipboard.GetText();
+                string firstLine = raw
+                    .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                    .FirstOrDefault()?.Trim().Trim('"') ?? string.Empty;
+
+                if (PathExists(firstLine))
+                {
+                    path = firstLine;
+                    itemCount = 1;
+                    return true;
+                }
+            }
+        }
+        catch
+        {
+            // Clipboard may be temporarily locked by another process.
+        }
+
+        return false;
     }
 
     private static SolidColorBrush HexBrush(string hex)
