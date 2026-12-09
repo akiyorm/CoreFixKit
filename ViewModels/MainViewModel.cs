@@ -443,6 +443,51 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    public bool CrashSentinelEnabled
+    {
+        get => _settings.CrashSentinelEnabled;
+        set
+        {
+            if (_settings.CrashSentinelEnabled == value)
+            {
+                return;
+            }
+
+            _settings.CrashSentinelEnabled = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool MinimizeToTray
+    {
+        get => _settings.MinimizeToTray;
+        set
+        {
+            if (_settings.MinimizeToTray == value)
+            {
+                return;
+            }
+
+            _settings.MinimizeToTray = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool RunAtStartup
+    {
+        get => _settings.RunAtStartup;
+        set
+        {
+            if (_settings.RunAtStartup == value)
+            {
+                return;
+            }
+
+            _settings.RunAtStartup = value;
+            OnPropertyChanged();
+        }
+    }
+
     // ------------------------------------------------------------------ updates
 
     public bool IsUpdateBusy

@@ -1,4 +1,7 @@
 using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -7,6 +10,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using Microsoft.Win32;
+using WhyCantIDelete.Interop;
 using WhyCantIDelete.Models;
 using WhyCantIDelete.Models.CoreFix;
 using WhyCantIDelete.Services;
@@ -35,6 +39,8 @@ public partial class CrashFixView : UserControl
         CrashResultsScroll.Visibility = Visibility.Collapsed;
 
         StartMonitorAnimations();
+        RefreshDiary();
+        RefreshDumpStatus();
     }
 
     /// <summary>Raised when this page needs the shell to surface a toast message.</summary>
@@ -57,7 +63,155 @@ public partial class CrashFixView : UserControl
         }
 
         _recentScanned = true;
+        RefreshDiary();
+        RefreshDumpStatus();
         await RefreshRecentCrashesAsync(silent: true);
+    }
+
+    // ------------------------------------------------------------------ crash diary
+
+    /// <summary>
+    /// Reloads the persisted diary. Called on activation, after every analysis and whenever the
+    /// tray sentinel records a crash in the background.
+    /// </summary>
+    public void RefreshDiary()
+    {
+        IReadOnlyList<CrashHistoryEntry> entries = CrashHistory.Default.Load(400);
+
+        CrashDiaryList.ItemsSource = entries.Take(10).ToList();
+        CrashDiaryCount.Text = entries.Count == 1 ? "1 record" : entries.Count + " records";
+        CrashDiaryStats.Text = CrashHistoryStats.Build(entries, DateTime.UtcNow).SummaryText;
+        CrashDiaryEmpty.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void CrashDiaryEntry_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: CrashHistoryEntry entry })
+        {
+            return;
+        }
+
+        if (!entry.HasSourceFile)
+        {
+            ToastRequested?.Invoke(
+                "The original crash record is no longer on disk; the stored summary is kept.",
+                StatusKind.Warning);
+            return;
+        }
+
+        await AnalyzeAsync(entry.SourcePath);
+    }
+
+    private void CrashDiaryClear_Click(object sender, RoutedEventArgs e)
+    {
+        OperationOutcome outcome = CrashHistory.Default.Clear();
+        ToastRequested?.Invoke(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
+        RefreshDiary();
+    }
+
+    // ------------------------------------------------------------------ local dump collection
+
+    private void RefreshDumpStatus()
+    {
+        LocalDumpsStatus status = LocalDumpsConfigurator.Read();
+
+        CrashDumpBadgeText.Text = status.BadgeText;
+        CrashDumpStatus.Text = status.SummaryText;
+        CrashDumpDetail.Text = status.Enabled || status.IsAdministrator
+            ? status.DetailText
+            : status.DetailText + "  " + status.ActionHintText;
+
+        Brush accent = status.Enabled
+            ? (Brush)FindResource("AccentEmeraldBrush")
+            : (Brush)FindResource("TextMutedBrush");
+
+        CrashDumpBadge.BorderBrush = accent;
+        CrashDumpBadgeText.Foreground = accent;
+
+        CrashDumpEnableButton.Content = status.IsAdministrator ? "Enable dump collection" : "Enable (admin)";
+        CrashDumpEnableButton.Visibility = status.Enabled ? Visibility.Collapsed : Visibility.Visible;
+        CrashDumpDisableButton.Visibility = status.Enabled ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void CrashDumpEnable_Click(object sender, RoutedEventArgs e)
+    {
+        if (!ProcessInspector.IsAdministrator)
+        {
+            RequestDumpElevation();
+            return;
+        }
+
+        OperationOutcome outcome = LocalDumpsConfigurator.Enable();
+        ToastRequested?.Invoke(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
+        RefreshDumpStatus();
+    }
+
+    private void CrashDumpDisable_Click(object sender, RoutedEventArgs e)
+    {
+        if (!ProcessInspector.IsAdministrator)
+        {
+            RequestDumpElevation();
+            return;
+        }
+
+        OperationOutcome outcome = LocalDumpsConfigurator.Disable();
+        ToastRequested?.Invoke(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
+        RefreshDumpStatus();
+    }
+
+    private void CrashDumpOpenFolder_Click(object sender, RoutedEventArgs e)
+    {
+        string folder = LocalDumpsConfigurator.ResolveDumpFolder();
+
+        try
+        {
+            Directory.CreateDirectory(folder);
+            Process.Start(new ProcessStartInfo { FileName = folder, UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            ToastRequested?.Invoke("The dump folder could not be opened: " + ex.Message, StatusKind.Error);
+        }
+    }
+
+    private void RequestDumpElevation()
+    {
+        Window? owner = Window.GetWindow(this);
+        var dialog = new Dialogs.ElevationPromptDialog("Local dump collection");
+
+        if (owner is not null)
+        {
+            dialog.Owner = owner;
+        }
+
+        if (dialog.ShowDialog() != true)
+        {
+            ToastRequested?.Invoke("Administrator elevation was cancelled.", StatusKind.Warning);
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = AppInfo.ExecutablePath,
+                UseShellExecute = true,
+                Verb = "runas",
+                Arguments = "--crashfix"
+            });
+
+            // The shell may keep the window alive in the tray; this relaunch must exit cleanly.
+            (Application.Current?.MainWindow as MainWindow)?.AllowExitForRelaunch();
+            Application.Current?.Shutdown();
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == NativeMethods.ERROR_CANCELLED)
+        {
+            ToastRequested?.Invoke("Administrator elevation was cancelled.", StatusKind.Warning);
+        }
+        catch (Exception ex)
+        {
+            ToastRequested?.Invoke("Could not restart as Administrator: " + ex.Message, StatusKind.Error);
+        }
     }
 
     // ------------------------------------------------------------------ animations
@@ -254,6 +408,14 @@ public partial class CrashFixView : UserControl
             CrashAnalysisResult result = await _analysis.AnalyzeAsync(path);
             _result = result;
             Render(result);
+
+            if (result.Success)
+            {
+                CrashHistory.Default.Record(result);
+                RefreshDiary();
+                RefreshDumpStatus();
+            }
+
             await ShowResultsAsync();
 
             if (!result.Success)

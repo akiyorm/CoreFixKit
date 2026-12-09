@@ -313,6 +313,116 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- LOCAL DUMP COLLECTION -->
+                    <Border Style="{StaticResource Card}" Margin="0,16,0,0" Padding="12">
+                        <StackPanel>
+                            <Grid>
+                                <TextBlock Text="LOCAL DUMP COLLECTION" Style="{StaticResource GroupHeading}" VerticalAlignment="Center" />
+                                <Border x:Name="CrashDumpBadge"
+                                        HorizontalAlignment="Right"
+                                        Style="{StaticResource CrashSeverityBadge}"
+                                        BorderBrush="#2D3646">
+                                    <TextBlock x:Name="CrashDumpBadgeText"
+                                               Text="NOT CONFIGURED"
+                                               FontSize="8.5"
+                                               FontWeight="Bold"
+                                               Foreground="{StaticResource TextMutedBrush}" />
+                                </Border>
+                            </Grid>
+                            <TextBlock x:Name="CrashDumpStatus"
+                                       Margin="0,7,0,0"
+                                       FontSize="10"
+                                       LineHeight="15"
+                                       TextWrapping="Wrap"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                            <TextBlock x:Name="CrashDumpDetail"
+                                       Margin="0,4,0,0"
+                                       FontSize="9"
+                                       LineHeight="14"
+                                       TextWrapping="Wrap"
+                                       Foreground="{StaticResource TextMutedBrush}" />
+                            <WrapPanel Margin="0,9,0,0" Orientation="Horizontal">
+                                <Button x:Name="CrashDumpEnableButton"
+                                        Content="Enable dump collection"
+                                        Style="{StaticResource GhostButton}"
+                                        Height="30"
+                                        MinHeight="0"
+                                        Padding="10,0"
+                                        FontSize="10"
+                                        Margin="0,0,6,0"
+                                        Click="CrashDumpEnable_Click" />
+                                <Button x:Name="CrashDumpDisableButton"
+                                        Content="Disable"
+                                        Style="{StaticResource GhostButton}"
+                                        Height="30"
+                                        MinHeight="0"
+                                        Padding="10,0"
+                                        FontSize="10"
+                                        Margin="0,0,6,0"
+                                        Visibility="Collapsed"
+                                        Click="CrashDumpDisable_Click" />
+                                <Button Content="Open folder"
+                                        Style="{StaticResource LinkButton}"
+                                        VerticalAlignment="Center"
+                                        Click="CrashDumpOpenFolder_Click" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- CRASH DIARY -->
+                    <StackPanel x:Name="CrashDiarySection" Margin="0,16,0,0">
+                        <Grid Margin="4,0,4,7">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="CRASH DIARY" Style="{StaticResource GroupHeading}" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock x:Name="CrashDiaryCount" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" />
+                                <Button Content="Clear" Margin="10,0,0,0" Style="{StaticResource LinkButton}" Click="CrashDiaryClear_Click" />
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock x:Name="CrashDiaryStats"
+                                   Margin="4,0,4,7"
+                                   FontSize="9.5"
+                                   LineHeight="14"
+                                   TextWrapping="Wrap"
+                                   Foreground="{StaticResource TextMutedBrush}" />
+                        <Border Style="{StaticResource Card}" Padding="6">
+                            <ItemsControl x:Name="CrashDiaryList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Style="{StaticResource CrashRowButton}" Tag="{Binding}" Click="CrashDiaryEntry_Click">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding ApplicationText}" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextPrimaryBrush}" />
+                                                    <TextBlock Text="{Binding SubtitleText}" Margin="0,2,0,0" FontSize="9" FontFamily="Cascadia Mono, Consolas" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextMutedBrush}" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                                    <TextBlock Text="{Binding TimeText}" FontSize="8.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,7,0" />
+                                                    <Border Background="#141A22" BorderBrush="{Binding SeverityBrush}" BorderThickness="1" CornerRadius="5" Padding="4,1">
+                                                        <TextBlock Text="{Binding SourceText}" FontSize="8" FontWeight="Bold" Foreground="{Binding SeverityBrush}" />
+                                                    </Border>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Border>
+                        <TextBlock x:Name="CrashDiaryEmpty"
+                                   Visibility="Collapsed"
+                                   Margin="6,4,0,0"
+                                   FontSize="10"
+                                   TextWrapping="Wrap"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Text="No crash has been recorded yet. New Windows Error Reporting crashes appear here automatically while the sentinel is on." />
+                    </StackPanel>
+
                     <!-- RECENT CRASHES -->
                     <StackPanel x:Name="CrashRecentSection" Margin="0,16,0,0" Visibility="Collapsed">
                         <Grid Margin="4,0,4,7">

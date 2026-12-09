@@ -14,6 +14,12 @@ public partial class App : Application
     /// <summary>Target passed by an elevated CoreFixLib relaunch; must open in CoreFixLib, not DeleteFix.</summary>
     public static string? CoreFixStartupPath { get; private set; }
 
+    /// <summary>Set by <c>--tray</c>: start in the notification area without showing the window.</summary>
+    public static bool StartHidden { get; private set; }
+
+    /// <summary>Set by <c>--crashfix</c>: open the CrashFix tab (used after an elevated dump enable).</summary>
+    public static bool OpenCrashFixOnStart { get; private set; }
+
     protected override void OnStartup(StartupEventArgs e)
     {
         if (e.Args.Length > 0 &&
@@ -52,6 +58,8 @@ public partial class App : Application
             return;
         }
 
+        StartHidden = HasFlag(e.Args, "--tray");
+        OpenCrashFixOnStart = HasFlag(e.Args, "--crashfix");
         CoreFixStartupPath = ParseCoreFixStartupPath(e.Args);
         StartupPath = CoreFixStartupPath is null ? ParseStartupPath(e.Args) : null;
         AttachGlobalExceptionHandlers();
@@ -60,8 +68,16 @@ public partial class App : Application
 
         var window = new MainWindow();
         MainWindow = window;
-        window.Show();
+
+        // --tray keeps the process alive with only the sentinel and the notification icon.
+        if (!StartHidden)
+        {
+            window.Show();
+        }
     }
+
+    private static bool HasFlag(string[] args, string flag)
+        => args.Any(argument => string.Equals(argument, flag, StringComparison.OrdinalIgnoreCase));
 
     private static string? ParseCoreFixStartupPath(string[] args)
     {
@@ -129,7 +145,9 @@ public partial class App : Application
         if (args.Length > 0)
         {
             string fallback = args[0].Trim().Trim('"');
-            return string.IsNullOrWhiteSpace(fallback) ? null : fallback;
+
+            // A switch such as --tray / --crashfix is not a target path.
+            return string.IsNullOrWhiteSpace(fallback) || fallback.StartsWith('-') ? null : fallback;
         }
 
         return null;

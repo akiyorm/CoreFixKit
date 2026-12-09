@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -130,6 +131,93 @@ public sealed class CrashFixTests : IDisposable
         Assert.Equal("Write", result.AccessType);
         Assert.Equal("x64", result.ProcessArchitectureText);
         Assert.Contains(result.Findings, finding => finding.Code == "AccessViolation");
+    }
+
+    [Fact]
+    public void MiniDumpApplicationIdentityIsResolvedWithoutAFaultingModule()
+    {
+        string path = Path.Combine(_root, "crash.dmp");
+
+        // An exception address that does not fall inside any mapped image (e.g. a corrupted
+        // return address) must not erase the application identity that the dump still carries.
+        File.WriteAllBytes(path, BuildMiniDump(exceptionAddress: 0x7FFF0000));
+
+        CrashAnalysisResult result = new CrashAnalysisService().AnalyzeMiniDump(path);
+
+        Assert.True(result.Success, result.Error);
+        Assert.Empty(result.FaultingModuleName);
+        Assert.Equal("game.exe", result.ApplicationName);
+        Assert.Equal(@"C:\Games\game.exe", result.ApplicationPath);
+        Assert.Equal(2, result.Modules.Count);
+    }
+
+    [Fact]
+    public void WerFaultingModuleIsNotDroppedByTheModuleCap()
+    {
+        string appPath = CreateFakeExe("game.exe");
+        string moduleName = "bad_generated_plugin.dll";
+
+        var signature = new StringBuilder();
+        signature.Append("Version=1\r\nEventType=APPCRASH\r\n");
+        signature.Append("Sig[0].Name=Application Name\r\nSig[0].Value=game.exe\r\n");
+        signature.Append("Sig[1].Name=Application Path\r\nSig[1].Value=").Append(appPath).Append("\r\n");
+        signature.Append("Sig[2].Name=Fault Module Name\r\nSig[2].Value=").Append(moduleName).Append("\r\n");
+        signature.Append("Sig[3].Name=Exception Code\r\nSig[3].Value=c0000135\r\n");
+        signature.Append("Sig[4].Name=Exception Offset\r\nSig[4].Value=0000000000000010\r\n");
+
+        // Windows truncates the LoadedModule block and the faulting module is appended after
+        // it, so the cap must never be able to hide the module that explains the crash.
+        string systemDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        for (int index = 0; index < 130; index++)
+        {
+            signature.Append("LoadedModule[").Append(index).Append("]=")
+                .Append(Path.Combine(systemDirectory, "module" + index + ".dll"))
+                .Append("\r\n");
+        }
+
+        string path = WriteWerFile(signature.ToString(), Encoding.Unicode);
+        CrashAnalysisResult result = new CrashAnalysisService().AnalyzeWerReport(path);
+
+        Assert.True(result.Success, result.Error);
+        Assert.Equal(96, result.Modules.Count);
+
+        CrashModuleInfo faulting = Assert.Single(result.Modules, module => module.IsFaulting);
+        Assert.Equal(moduleName, faulting.Name);
+        Assert.False(faulting.FileExists);
+        Assert.Contains(result.Findings, finding => finding.Code == "FaultingModuleMissing");
+    }
+
+    [Fact]
+    public void CrashFindingsCarryTheirRuntimePackageIntoTheJsonContract()
+    {
+        string appPath = CreateFakeExe("game.exe");
+        File.WriteAllBytes(Path.Combine(_root, "vcruntime140.dll"), Array.Empty<byte>());
+
+        string path = WriteWerFile(
+            BuildWerText(appPath, "vcruntime140.dll", "c000007b", "0000000000000000", "APPCRASH"),
+            Encoding.Unicode);
+
+        CrashAnalysisResult result = new CrashAnalysisService().AnalyzeWerReport(path);
+
+        Assert.True(result.Success, result.Error);
+
+        CrashFinding corrupt = Assert.Single(result.Findings, finding => finding.Code == "FaultingModuleCorrupt");
+        Assert.NotNull(corrupt.Runtime);
+        Assert.Equal("vc2015plus", corrupt.Runtime!.Id);
+        Assert.Contains("Visual C++", corrupt.RuntimeText, StringComparison.Ordinal);
+
+        string json = CrashReportService.BuildJsonReport(result);
+
+        using JsonDocument document = JsonDocument.Parse(json);
+        JsonElement runtime = document.RootElement
+            .GetProperty("findings")
+            .EnumerateArray()
+            .First(finding => finding.GetProperty("code").GetString() == "FaultingModuleCorrupt")
+            .GetProperty("runtime");
+
+        Assert.Equal(JsonValueKind.Object, runtime.ValueKind);
+        Assert.Equal("vc2015plus", runtime.GetProperty("id").GetString());
+        Assert.Contains("winget install", runtime.GetProperty("wingetCommand").GetString(), StringComparison.Ordinal);
     }
 
     // ------------------------------------------------------------------ module validation
@@ -348,7 +436,7 @@ public sealed class CrashFixTests : IDisposable
     /// Hand-built minidump: header + 3 directory entries + SystemInfo + ExceptionStream +
     /// ModuleListStream + two MINIDUMP_STRING names. The exception address sits inside module 2.
     /// </summary>
-    private static byte[] BuildMiniDump()
+    private static byte[] BuildMiniDump(ulong exceptionAddress = 0x180001234)
     {
         const int headerSize = 32;
         const int directoryEntrySize = 12;
@@ -403,7 +491,7 @@ public sealed class CrashFixTests : IDisposable
         BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(exceptionRva), 4242);
         int record = exceptionRva + 8;
         BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(record), 0xC0000005);
-        BinaryPrimitives.WriteUInt64LittleEndian(buffer.AsSpan(record + 16), 0x180001234);
+        BinaryPrimitives.WriteUInt64LittleEndian(buffer.AsSpan(record + 16), exceptionAddress);
         BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(record + 24), 2);
         BinaryPrimitives.WriteUInt64LittleEndian(buffer.AsSpan(record + 32), 1); // write
 

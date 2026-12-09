@@ -343,6 +343,92 @@ public sealed class DependencyAuditTests
         Assert.False(finding.CanInstallRuntime);
     }
 
+    [Fact]
+    public void ImportDescriptorInsideTheZeroFillTailIsNotParsed()
+    {
+        string path = Path.Combine(
+            Path.GetTempPath(),
+            "corefixkit-bss-" + Guid.NewGuid().ToString("N") + ".exe");
+
+        File.WriteAllBytes(path, BuildBssImportProbePe());
+
+        try
+        {
+            PeImageInfo image = PeBinaryParser.Parse(path);
+
+            Assert.Null(image.Error);
+            Assert.True(image.IsValid);
+
+            // The import directory RVA points at .rdata's zero-filled tail (VirtualSize beyond
+            // SizeOfRawData). The bytes that happen to sit at the matching raw offset belong to
+            // an unrelated region of the file and must never be read as an import descriptor.
+            Assert.Empty(image.ImportModules);
+            Assert.DoesNotContain("ghost.dll", image.ImportModules, StringComparer.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>
+    /// One PE32 section whose VirtualSize (0x1000) is far larger than SizeOfRawData (0x200).
+    /// The import directory sits at RVA 0x1400 (inside the zero-fill) while the raw offset that
+    /// a naive mapping would compute (0x600) holds a decoy descriptor naming "ghost.dll".
+    /// </summary>
+    private static byte[] BuildBssImportProbePe()
+    {
+        const int peOffset = 0x80;
+        const int optionalSize = 0xE0;
+        const int optionalOffset = peOffset + 24;
+        const int sectionTableOffset = optionalOffset + optionalSize;
+        const int rawOffset = 0x200;
+        const int rawSize = 0x200;
+
+        byte[] image = new byte[rawOffset + 0x500];
+
+        void WriteU16(int offset, ushort value)
+            => BinaryPrimitives.WriteUInt16LittleEndian(image.AsSpan(offset, 2), value);
+
+        void WriteU32(int offset, uint value)
+            => BinaryPrimitives.WriteUInt32LittleEndian(image.AsSpan(offset, 4), value);
+
+        void WriteAscii(int offset, string text)
+        {
+            byte[] bytes = Encoding.ASCII.GetBytes(text);
+            Buffer.BlockCopy(bytes, 0, image, offset, bytes.Length);
+        }
+
+        WriteU16(0x00, 0x5A4D);
+        WriteU32(0x3C, peOffset);
+        WriteU32(peOffset, 0x00004550);
+        WriteU16(peOffset + 4, 0x014C); // x86
+        WriteU16(peOffset + 6, 1);      // one section
+        WriteU16(peOffset + 20, optionalSize);
+
+        WriteU16(optionalOffset, 0x010B);       // PE32
+        WriteU32(optionalOffset + 28, 0x400000); // ImageBase
+        WriteU32(optionalOffset + 60, 0x200);    // SizeOfHeaders
+        WriteU16(optionalOffset + 68, 2);        // Windows GUI
+        WriteU32(optionalOffset + 92, 16);       // NumberOfRvaAndSizes
+
+        int directories = optionalOffset + 96;
+        WriteU32(directories + 8, 0x1400); // Data Directory #1 RVA -> zero-fill tail
+        WriteU32(directories + 12, 40);    // size of one descriptor
+
+        WriteAscii(sectionTableOffset, ".rdata");
+        WriteU32(sectionTableOffset + 8, 0x1000);  // VirtualSize
+        WriteU32(sectionTableOffset + 12, 0x1000); // VirtualAddress
+        WriteU32(sectionTableOffset + 16, rawSize); // SizeOfRawData
+        WriteU32(sectionTableOffset + 20, rawOffset);
+
+        // Decoy descriptor + name at the raw offset a non-validating mapping would reach.
+        WriteU32(rawOffset + 0x400 + 12, 0x1420);
+        WriteAscii(rawOffset + 0x420, "ghost.dll");
+
+        return image;
+    }
+
     private static DependencyAuditResult Audit(string target)
         => new DependencyAuditService().Audit(target);
 

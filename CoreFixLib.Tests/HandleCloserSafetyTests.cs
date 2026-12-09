@@ -161,6 +161,53 @@ public sealed class HandleCloserSafetyTests
         Assert.Equal(0u, written);
     }
 
+    [Fact]
+    public void ServiceStopStaysAvailableOnCriticalServiceHosts()
+    {
+        LockedProcessInfo host = CreateInfo(
+            4242,
+            "svchost.exe",
+            Path.Combine(Environment.SystemDirectory, "svchost.exe"));
+
+        host.IsCritical = true;
+        host.IsCriticalSystemProcess = true;
+        host.Services.Add(new ServiceInfo { Name = "Themes", CanStop = true, State = 4 });
+
+        // Stopping a service is an SCM operation; the host process itself stays unkillable.
+        Assert.True(host.CanStopService);
+        Assert.Equal("Themes", host.SingleStoppableService?.Name);
+        Assert.False(host.CanKill);
+
+        host.IsKernelAntiCheatProtected = true;
+        Assert.False(host.CanStopService);
+    }
+
+    [Fact]
+    public async Task ServiceStopIsRefusedOnAntiCheatHostsButNotOnCriticalHosts()
+    {
+        LockedProcessInfo criticalHost = CreateInfo(4243, "svchost.exe");
+        criticalHost.IsCriticalSystemProcess = true;
+
+        // Deliberately not attributed, so the refusal proves the critical-host guard no longer
+        // short-circuits service actions; the attribution check is what rejects it.
+        OperationOutcome criticalOutcome = await new HandleCloser().StopServiceAsync(
+            criticalHost,
+            new ServiceInfo { Name = "Themes", CanStop = true, State = 4 });
+
+        Assert.False(criticalOutcome.Success);
+        Assert.Contains("no longer attributed", criticalOutcome.Message, StringComparison.OrdinalIgnoreCase);
+
+        LockedProcessInfo antiCheatHost = CreateInfo(4244, "EasyAntiCheat.exe");
+        antiCheatHost.IsKernelAntiCheatProtected = true;
+
+        OperationOutcome antiCheatOutcome = await new HandleCloser().StopServiceAsync(
+            antiCheatHost,
+            new ServiceInfo { Name = "EasyAntiCheat", CanStop = true, State = 4 });
+
+        Assert.False(antiCheatOutcome.Success);
+        Assert.Contains("anti-cheat", antiCheatOutcome.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static LockedProcessInfo CreateInfo(int processId, string processName, string? imagePath = null) => new()
     {
         ProcessId = processId,

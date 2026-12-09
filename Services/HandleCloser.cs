@@ -52,7 +52,7 @@ public sealed class HandleCloser
         {
             if (info.ProcessId == Environment.ProcessId)
             {
-                details.Add("Skipped WhyCan'tIDelete itself.");
+                details.Add("Skipped CoreFixKit itself.");
                 continue;
             }
 
@@ -103,7 +103,7 @@ public sealed class HandleCloser
     {
         if (info.ProcessId == Environment.ProcessId)
         {
-            return OperationOutcome.Fail("WhyCan'tIDelete cannot stop a service hosted by itself.");
+            return OperationOutcome.Fail("CoreFixKit cannot stop a service hosted by itself.");
         }
 
         if (string.IsNullOrWhiteSpace(service.Name))
@@ -111,10 +111,13 @@ public sealed class HandleCloser
             return OperationOutcome.Fail("No Windows service name was supplied.");
         }
 
-        if (info.IsCriticalSystemProcess)
+        // A critical host (svchost.exe, services.exe) must never be terminated, but the SCM can
+        // still stop one of its services. Only kernel/anti-cheat hosts stay fully blocked, and
+        // the target service itself is validated below.
+        if (info.IsKernelAntiCheatProtected)
         {
             return OperationOutcome.Fail(
-                $"{info.DisplayName} is a critical OS process. Service actions on this host are blocked.");
+                $"{info.DisplayName} is a kernel / anti-cheat protected process. Service actions on this host are blocked.");
         }
 
         if (!info.Services.Any(existing =>
@@ -177,7 +180,7 @@ public sealed class HandleCloser
 
         if (info.ProcessId == Environment.ProcessId)
         {
-            return OperationOutcome.Fail("WhyCan'tIDelete cannot close its own handles.");
+            return OperationOutcome.Fail("CoreFixKit cannot close its own handles.");
         }
 
         OperationOutcome? identityError = ValidateProcessIdentity(info);
@@ -195,7 +198,7 @@ public sealed class HandleCloser
         {
             int error = Marshal.GetLastWin32Error();
             string hint = error == NativeMethods.ERROR_ACCESS_DENIED
-                ? " Restart WhyCan'tIDelete as Administrator."
+                ? " Restart CoreFixKit as Administrator."
                 : string.Empty;
 
             return OperationOutcome.Fail(
@@ -328,7 +331,7 @@ public sealed class HandleCloser
     {
         if (info.ProcessId == Environment.ProcessId)
         {
-            return OperationOutcome.Fail("WhyCan'tIDelete cannot terminate itself.");
+            return OperationOutcome.Fail("CoreFixKit cannot terminate itself.");
         }
 
         if (info.IsCritical || info.IsCriticalSystemProcess ||

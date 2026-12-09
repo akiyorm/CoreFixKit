@@ -107,7 +107,13 @@ public sealed class LockedProcessInfo
     /// <summary>True when this lock requires process-tree termination (module/CWD/running exe or escalated sharing violation).</summary>
     public bool RequiresProcessTreeKill => LoadedModuleDetected || CwdDetected;
 
-    public bool CanStopService => IsRunning && !IsCriticalSystemProcess && HasSingleStoppableService;
+    /// <summary>
+    /// Service actions are an SCM operation, not a process kill: a critical host such as
+    /// svchost.exe must stay untouchable as a process, yet stopping one of its non-critical
+    /// services is a supported remediation. Only kernel/anti-cheat hosts stay blocked here, and
+    /// each service is already individually gated by <see cref="ServiceInfo.CanStop"/>.
+    /// </summary>
+    public bool CanStopService => IsRunning && !IsKernelAntiCheatProtected && HasSingleStoppableService;
 
     public bool HasHandleEvidence => HandleDetails.Count > 0;
 

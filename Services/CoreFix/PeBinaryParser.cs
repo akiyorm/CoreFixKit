@@ -311,7 +311,17 @@ public static class PeBinaryParser
 
                     if (rva >= section.VirtualAddress && rva < section.VirtualAddress + span)
                     {
-                        long offset = section.PointerToRawData + (rva - section.VirtualAddress);
+                        uint delta = rva - section.VirtualAddress;
+
+                        // An RVA beyond SizeOfRawData lives in the section's zero-filled tail
+                        // (BSS). It has no bytes on disk, so mapping it would read the raw data
+                        // of whatever region follows instead of an empty area.
+                        if (delta >= section.SizeOfRawData)
+                        {
+                            return -1;
+                        }
+
+                        long offset = section.PointerToRawData + delta;
                         return offset >= 0 && offset < length ? offset : -1;
                     }
                 }
@@ -447,6 +457,14 @@ public static class PeBinaryParser
                             Ordinal = (int)(value & 0xFFFF),
                             IsDelayLoad = isDelay
                         });
+                        continue;
+                    }
+
+                    // A 64-bit thunk is RVAs in 32 bits; a value above 4 GB cannot describe a
+                    // hint/name entry inside this image, and casting it would truncate it into
+                    // a plausible-looking but unrelated offset.
+                    if (value > uint.MaxValue - 2)
+                    {
                         continue;
                     }
 

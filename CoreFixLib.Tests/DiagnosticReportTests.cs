@@ -154,10 +154,16 @@ public sealed class DiagnosticReportTests
         foreach (JsonElement finding in delayFindings.EnumerateArray())
         {
             Assert.True(finding.GetProperty("IsDelayLoad").GetBoolean());
-            Assert.StartsWith(
-                "[Delay-Load] ",
-                finding.GetProperty("DetailText").GetString(),
-                StringComparison.Ordinal);
+
+            string detailText = finding.GetProperty("DetailText").GetString() ?? string.Empty;
+
+            Assert.StartsWith("[Delay-Load] ", detailText, StringComparison.Ordinal);
+
+            // The model already prefixes delayed findings; the JSON projection must not add a
+            // second "[Delay-Load]" tag on top of it.
+            Assert.DoesNotContain("[Delay-Load] [Delay-Load]", detailText, StringComparison.Ordinal);
+            Assert.Equal(detailText.IndexOf("[Delay-Load]", StringComparison.Ordinal),
+                detailText.LastIndexOf("[Delay-Load]", StringComparison.Ordinal));
         }
 
         AssertForbiddenKeysAbsent(root);
@@ -214,6 +220,9 @@ public sealed class DiagnosticReportTests
 
         using JsonDocument document = JsonDocument.Parse(json);
         JsonElement root = document.RootElement;
+
+        // Every CoreFixLib payload is versioned like the CrashFix reports.
+        Assert.Equal(CoreFixSchema.Version, root.GetProperty("schemaVersion").GetString());
 
         // Pre-existing contract keys are untouched.
         Assert.True(root.GetProperty("success").GetBoolean());

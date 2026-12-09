@@ -605,7 +605,9 @@ public static class DiagnosticReportService
         MissingExports = finding.MissingExports.Count == 0 ? null : finding.MissingExports.ToList(),
         ShadowedSystemPath = string.IsNullOrWhiteSpace(finding.ShadowedSystemPath) ? null : finding.ShadowedSystemPath,
         AlsoNeedsRuntimeRepair = finding.AlsoNeedsRuntimeRepair,
-        DetailText = finding.IsDelayLoad ? "[Delay-Load] " + finding.DetailText : finding.DetailText,
+        // DependencyFinding.DetailText already prefixes the delay-load marker; adding it here
+        // produced a doubled "[Delay-Load] [Delay-Load] ..." tag in the exported JSON.
+        DetailText = finding.DetailText,
         RemediationText = finding.RemediationText,
         RequiredBy = finding.RequiredBy.OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToList(),
         Runtime = finding.Runtime is null ? null : new CoreFixRuntimePackageDto

@@ -652,6 +652,7 @@ public partial class CoreFixLibView : UserControl
             }
 
             Process.Start(startInfo);
+            (Application.Current?.MainWindow as MainWindow)?.AllowExitForRelaunch();
             Application.Current?.Shutdown();
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == NativeMethods.ERROR_CANCELLED)

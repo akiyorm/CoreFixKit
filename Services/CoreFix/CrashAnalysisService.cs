@@ -211,10 +211,28 @@ public sealed class CrashAnalysisService
             ExceptionCode = dump.ExceptionCode,
             ExceptionAddress = dump.ExceptionAddress,
             ThreadId = dump.ThreadId,
-            AccessType = CrashCodeKnowledgeBase.DescribeAccessKind(dump.AccessKind),
             EventTimeUtc = dump.CrashTimeUtc,
             ProcessArchitecture = dump.ProcessArchitecture
         };
+
+        // The access kind (ExceptionInformation[0]) is only meaningful for an access
+        // violation; reporting "Write" next to STATUS_HEAP_CORRUPTION would be a
+        // fabricated detail, so it is decoded for 0xC0000005 only.
+        if (dump.ExceptionCode == 0xC0000005)
+        {
+            result.AccessType = CrashCodeKnowledgeBase.DescribeAccessKind(dump.AccessKind);
+        }
+
+        // The executable is always present in the module list, so the application identity
+        // must not depend on whether the exception address happened to land inside a module.
+        MiniDumpModule? executable = dump.Modules
+            .FirstOrDefault(m => m.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+
+        if (executable is not null)
+        {
+            result.ApplicationPath = executable.Path;
+            result.ApplicationName = Path.GetFileName(executable.Path);
+        }
 
         MiniDumpModule? faulting = dump.ExceptionAddress is null
             ? null
@@ -226,17 +244,10 @@ public sealed class CrashAnalysisService
             result.FaultingModuleName = faulting.Name;
             result.FaultingModulePath = faulting.Path;
             result.FaultingModuleBase = faulting.BaseAddress;
-            result.FaultingModuleOffset = dump.ExceptionAddress!.Value - faulting.BaseAddress;
 
             // Show the offset inside the image as well as the absolute address; the former is
             // what a symbol server needs.
-            if (string.IsNullOrEmpty(result.ApplicationPath))
-            {
-                result.ApplicationPath = dump.Modules
-                    .FirstOrDefault(m => m.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))?.Path ?? string.Empty;
-            }
-
-            result.ApplicationName = Path.GetFileName(result.ApplicationPath);
+            result.FaultingModuleOffset = dump.ExceptionAddress!.Value - faulting.BaseAddress;
         }
         else if (dump.ExceptionAddress is not null)
         {
@@ -339,7 +350,17 @@ public sealed class CrashAnalysisService
 
         int localParses = 0;
 
-        foreach (var module in modules.Take(MaxReportedModules))
+        // WER truncates its LoadedModule block and the faulting module is appended after that
+        // list, so a plain Take() could drop the only module that explains the crash. Rank the
+        // faulting module first (stable order for everything else) before applying the cap.
+        List<(string Name, string Path, ulong Base, uint Size)> ordered = modules
+            .OrderByDescending(module =>
+                !string.IsNullOrWhiteSpace(faultingModuleName) &&
+                string.Equals(module.Name, faultingModuleName, StringComparison.OrdinalIgnoreCase))
+            .Take(MaxReportedModules)
+            .ToList();
+
+        foreach (var module in ordered)
         {
             bool isFaulting = !string.IsNullOrWhiteSpace(faultingModuleName) &&
                               string.Equals(module.Name, faultingModuleName, StringComparison.OrdinalIgnoreCase);
@@ -534,6 +555,8 @@ public sealed class CrashAnalysisService
                     Severity = "Error",
                     Title = "The faulting module is no longer on disk",
                     Subject = subject,
+                    Runtime = RuntimeKnowledgeBase.Resolve(subject, result.ProcessArchitecture),
+                    Architecture = result.ProcessArchitecture,
                     Detail = subject + " was mapped into the crashing process at " + location +
                              ", but that file no longer exists. A cleanup tool, antivirus quarantine " +
                              "or an interrupted patch has removed it.",
@@ -549,6 +572,8 @@ public sealed class CrashAnalysisService
                     Severity = "Error",
                     Title = "The faulting module is not a valid PE image",
                     Subject = subject,
+                    Runtime = RuntimeKnowledgeBase.Resolve(subject, result.ProcessArchitecture),
+                    Architecture = result.ProcessArchitecture,
                     Detail = subject + " at " + location + " is " +
                              (faulting.FileSizeBytes == 0 ? "0 bytes" : "unreadable as a PE image") +
                              (string.IsNullOrWhiteSpace(faulting.ImageError) ? "." : " (" + faulting.ImageError + ").") +
@@ -568,6 +593,8 @@ public sealed class CrashAnalysisService
                     Severity = "Error",
                     Title = "The faulting module has the wrong architecture",
                     Subject = subject,
+                    Runtime = RuntimeKnowledgeBase.Resolve(subject, result.ProcessArchitecture),
+                    Architecture = result.ProcessArchitecture,
                     Detail = subject + " is " + faulting.ArchitectureText + " but the process is " +
                              result.ProcessArchitectureText + ". This is the classic 0xc000007b signature.",
                     Remediation = "Replace the " + faulting.ArchitectureText + " copy with the " +
@@ -635,6 +662,8 @@ public sealed class CrashAnalysisService
                 Severity = "Warning",
                 Title = "Application-folder module looks damaged",
                 Subject = module.Name,
+                Runtime = RuntimeKnowledgeBase.Resolve(module.Name, result.ProcessArchitecture),
+                Architecture = result.ProcessArchitecture,
                 Detail = module.Name + " (" + module.Path + ") " +
                          (!module.FileExists
                              ? "is missing."

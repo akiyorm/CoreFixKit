@@ -345,6 +345,72 @@
                                     </StackPanel>
                                 </Border>
 
+                                <TextBlock Text="CRASH SENTINEL"
+                                           Style="{StaticResource GroupHeading}"
+                                           Margin="4,16,4,7" />
+
+                                <Border Style="{StaticResource Card}" Padding="0">
+                                    <StackPanel>
+                                        <Grid Margin="14,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="Watch for Crashes" Style="{StaticResource SettingsTitle}" />
+                                                <TextBlock Text="Records new Windows Error Reporting crashes in the crash diary and shows a tray notification."
+                                                           Style="{StaticResource SettingsSubtitle}" />
+                                            </StackPanel>
+                                            <CheckBox Grid.Column="1"
+                                                      Style="{StaticResource ToggleSwitch}"
+                                                      Margin="10,0,0,0"
+                                                      VerticalAlignment="Center"
+                                                      IsChecked="{Binding CrashSentinelEnabled, Mode=TwoWay}"
+                                                      Click="CrashSentinelToggle_Click" />
+                                        </Grid>
+
+                                        <Border Style="{StaticResource Hairline}" />
+
+                                        <Grid Margin="14,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="Keep Running in the Tray" Style="{StaticResource SettingsTitle}" />
+                                                <TextBlock Text="Closing the window hides it to the notification area instead of exiting."
+                                                           Style="{StaticResource SettingsSubtitle}" />
+                                            </StackPanel>
+                                            <CheckBox Grid.Column="1"
+                                                      Style="{StaticResource ToggleSwitch}"
+                                                      Margin="10,0,0,0"
+                                                      VerticalAlignment="Center"
+                                                      IsChecked="{Binding MinimizeToTray, Mode=TwoWay}"
+                                                      Click="MinimizeToTrayToggle_Click" />
+                                        </Grid>
+
+                                        <Border Style="{StaticResource Hairline}" />
+
+                                        <Grid Margin="14,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="Start with Windows" Style="{StaticResource SettingsTitle}" />
+                                                <TextBlock Text="Starts minimised in the tray after sign-in (current user only)."
+                                                           Style="{StaticResource SettingsSubtitle}" />
+                                            </StackPanel>
+                                            <CheckBox Grid.Column="1"
+                                                      Style="{StaticResource ToggleSwitch}"
+                                                      Margin="10,0,0,0"
+                                                      VerticalAlignment="Center"
+                                                      IsChecked="{Binding RunAtStartup, Mode=TwoWay}"
+                                                      Click="RunAtStartupToggle_Click" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+
                                 <TextBlock Margin="4,18,4,0"
                                            FontSize="9"
                                            TextWrapping="Wrap"

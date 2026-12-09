@@ -1115,9 +1115,9 @@ public partial class DeleteFixView : UserControl
             ShowToast("No single stoppable service is attributed to this process.", StatusKind.Warning);
             return;
         }
-        if (selected.IsCriticalSystemProcess)
+        if (selected.IsKernelAntiCheatProtected)
         {
-            ShowToast("Service actions on a critical OS process host are blocked.", StatusKind.Warning);
+            ShowToast("Service actions on a kernel / anti-cheat protected process are blocked.", StatusKind.Warning);
             return;
         }
 

@@ -12,7 +12,9 @@ using System.Text;
 using System.Runtime.InteropServices;
 using WhyCantIDelete.Interop;
 using WhyCantIDelete.Models;
+using WhyCantIDelete.Models.CoreFix;
 using WhyCantIDelete.Services;
+using WhyCantIDelete.Services.CoreFix;
 using WhyCantIDelete.ViewModels;
 
 namespace WhyCantIDelete;
@@ -21,6 +23,12 @@ public partial class MainWindow : Window
 {
     private readonly AppSettings _settings;
     private readonly MainViewModel _viewModel;
+    private readonly CrashAnalysisService _crashAnalysis = new();
+    private CrashSentinel? _sentinel;
+    private TrayService? _tray;
+    private string? _lastCrashPath;
+    private bool _allowExit;
+    private bool _trayHintShown;
 
     private Storyboard? _particleAmbient;
 
@@ -77,7 +85,209 @@ public partial class MainWindow : Window
         DeleteFixPageView.NavigationRequested = NavigateAsync;
 
         UpdatePrimaryDock();
+
+        // The Run key is the source of truth for start-up: a manually deleted value must not
+        // leave a stale "on" switch in the settings page.
+        bool registeredForStartup = StartupRegistration.IsEnabled();
+        if (_settings.RunAtStartup != registeredForStartup)
+        {
+            _viewModel.RunAtStartup = registeredForStartup;
+        }
+
+        if (_settings.CrashSentinelEnabled || _settings.MinimizeToTray || registeredForStartup)
+        {
+            InitializeTray();
+        }
+
+        if (_settings.CrashSentinelEnabled)
+        {
+            StartSentinel();
+        }
     }
+
+    // ------------------------------------------------------------------ crash sentinel / tray
+
+    private void InitializeTray()
+    {
+        if (_tray is not null)
+        {
+            return;
+        }
+
+        var tray = new TrayService(_settings.CrashSentinelEnabled, _settings.RunAtStartup);
+        tray.OpenRequested += ShowMainWindow;
+        tray.DiaryRequested += () => _ = ShowCrashDiaryAsync();
+        tray.NotificationClicked += OnTrayNotificationClicked;
+        tray.ExitRequested += ExitFromTray;
+        tray.WatchingChanged += ApplyWatching;
+        tray.StartupChanged += ApplyStartup;
+        _tray = tray;
+
+        UpdateTrayVisibility();
+    }
+
+    private void UpdateTrayVisibility()
+        => _tray?.SetVisible(_settings.CrashSentinelEnabled || _settings.MinimizeToTray || _settings.RunAtStartup);
+
+    private void ApplyWatching(bool enabled)
+    {
+        _viewModel.CrashSentinelEnabled = enabled;
+        _tray?.UpdateWatching(enabled);
+        UpdateTrayVisibility();
+
+        if (enabled)
+        {
+            StartSentinel();
+        }
+        else
+        {
+            StopSentinel();
+        }
+    }
+
+    private void ApplyStartup(bool enabled)
+    {
+        OperationOutcome outcome = StartupRegistration.SetEnabled(enabled);
+
+        if (!outcome.Success)
+        {
+            _viewModel.RunAtStartup = !enabled;
+            _tray?.UpdateStartup(!enabled);
+            ShowToast(outcome.Message, StatusKind.Error);
+            return;
+        }
+
+        _viewModel.RunAtStartup = enabled;
+        _tray?.UpdateStartup(enabled);
+        UpdateTrayVisibility();
+        ShowToast(outcome.Message, StatusKind.Success);
+    }
+
+    private void StartSentinel()
+    {
+        if (_sentinel is not null)
+        {
+            return;
+        }
+
+        var sentinel = new CrashSentinel();
+        sentinel.ReportDetected += OnCrashReportDetected;
+        sentinel.Start();
+        _sentinel = sentinel;
+    }
+
+    private void StopSentinel()
+    {
+        CrashSentinel? sentinel = _sentinel;
+        _sentinel = null;
+
+        if (sentinel is null)
+        {
+            return;
+        }
+
+        sentinel.ReportDetected -= OnCrashReportDetected;
+        sentinel.Dispose();
+    }
+
+    private void OnCrashReportDetected(string path) => _ = HandleDetectedCrashAsync(path);
+
+    /// <summary>
+    /// A crash landed while the window may be closed. Analyze it off the UI thread, append it to
+    /// the diary (the store de-duplicates), then raise exactly one notification for a new record.
+    /// </summary>
+    private async Task HandleDetectedCrashAsync(string path)
+    {
+        try
+        {
+            CrashAnalysisResult result = await _crashAnalysis.AnalyzeAsync(path).ConfigureAwait(false);
+            if (!result.Success)
+            {
+                return;
+            }
+
+            bool isNew = CrashHistory.Default.Record(result);
+            if (!isNew)
+            {
+                return;
+            }
+
+            await Dispatcher.InvokeAsync(() =>
+            {
+                _lastCrashPath = path;
+                CrashFixPageView.RefreshDiary();
+
+                string title = string.IsNullOrWhiteSpace(result.ApplicationName)
+                    ? "Crash detected"
+                    : result.ApplicationName + " crashed";
+
+                _tray?.ShowCrashNotification(title, result.ExceptionCodeText + "  ·  " + result.FaultingModuleText);
+            });
+        }
+        catch
+        {
+            // The sentinel must never surface an exception into the UI thread.
+        }
+    }
+
+    private void OnTrayNotificationClicked()
+    {
+        string? path = _lastCrashPath;
+
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            ShowMainWindow();
+            return;
+        }
+
+        _ = OpenCrashReportAsync(path);
+    }
+
+    private async Task ShowCrashDiaryAsync()
+    {
+        ShowMainWindow();
+        await NavigateAsync(AppPage.CrashFix);
+        CrashFixPageView.RefreshDiary();
+    }
+
+    private async Task OpenCrashReportAsync(string path)
+    {
+        ShowMainWindow();
+        await NavigateAsync(AppPage.CrashFix);
+        await CrashFixPageView.LoadAndAnalyzePath(path);
+    }
+
+    private void ShowMainWindow()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(new Action(ShowMainWindow));
+            return;
+        }
+
+        Show();
+
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        Activate();
+        Topmost = true;
+        Topmost = false;
+    }
+
+    private void ExitFromTray()
+    {
+        _allowExit = true;
+        Close();
+    }
+
+    /// <summary>
+    /// Allows the process to close when a relaunch (for example an elevated copy) replaces it.
+    /// Without this, "keep running in the tray" would cancel the shutdown and leave two instances.
+    /// </summary>
+    public void AllowExitForRelaunch() => _allowExit = true;
 
     // ------------------------------------------------------------------ window lifecycle
 
@@ -187,7 +397,13 @@ public partial class MainWindow : Window
 
         DeleteFixPageView.ResetOrbState();
 
-        if (!string.IsNullOrWhiteSpace(App.CoreFixStartupPath))
+        if (App.OpenCrashFixOnStart &&
+            string.IsNullOrWhiteSpace(App.CoreFixStartupPath) &&
+            string.IsNullOrWhiteSpace(App.StartupPath))
+        {
+            await NavigateAsync(AppPage.CrashFix, animate: false);
+        }
+        else if (!string.IsNullOrWhiteSpace(App.CoreFixStartupPath))
         {
             await NavigateAsync(AppPage.CoreFixLib, animate: false);
             await CoreFixLibPageView.LoadAndAnalyzePath(App.CoreFixStartupPath);
@@ -206,6 +422,30 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
+        if (!_allowExit && _settings.MinimizeToTray)
+        {
+            e.Cancel = true;
+            Hide();
+
+            if (!_trayHintShown)
+            {
+                _trayHintShown = true;
+                _tray?.ShowHint(
+                    "CoreFixKit is still running",
+                    "Crash watching continues in the tray. Right-click the tray icon to exit.");
+            }
+
+            return;
+        }
+
+        StopSentinel();
+
+        if (_tray is not null)
+        {
+            _tray.Dispose();
+            _tray = null;
+        }
+
         try
         {
             DeleteFixPageView.CancelPendingScan();
@@ -1142,6 +1382,18 @@ public partial class MainWindow : Window
         DeleteFixPageView.SetElevationIndicator(admin);
     }
 
+    private void CrashSentinelToggle_Click(object sender, RoutedEventArgs e)
+        => ApplyWatching(_viewModel.CrashSentinelEnabled);
+
+    private void MinimizeToTrayToggle_Click(object sender, RoutedEventArgs e)
+    {
+        InitializeTray();
+        UpdateTrayVisibility();
+    }
+
+    private void RunAtStartupToggle_Click(object sender, RoutedEventArgs e)
+        => ApplyStartup(_viewModel.RunAtStartup);
+
     private void ExplorerContextMenuToggle_Click(object sender, RoutedEventArgs e)
     {
         bool enabled = _viewModel.ExplorerContextMenuEnabled;
@@ -1192,6 +1444,7 @@ public partial class MainWindow : Window
             }
 
             Process.Start(startInfo);
+            AllowExitForRelaunch();
             Application.Current.Shutdown();
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == NativeMethods.ERROR_CANCELLED)

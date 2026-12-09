@@ -20,6 +20,9 @@ public sealed class AppSettings : INotifyPropertyChanged
     private bool _sendToRecycleBin = true;
     private bool _confirmBeforeKill = true;
     private bool _explorerContextMenuEnabled;
+    private bool _crashSentinelEnabled = true;
+    private bool _minimizeToTray;
+    private bool _runAtStartup;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -82,6 +85,64 @@ public sealed class AppSettings : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// When true, the tray sentinel watches the Windows Error Reporting folders and the
+    /// CoreFixKit dump folder for new crashes, records them in the crash diary and raises a
+    /// notification. Enabled by default because it is the only always-on capability.
+    /// </summary>
+    public bool CrashSentinelEnabled
+    {
+        get => _crashSentinelEnabled;
+        set
+        {
+            if (_crashSentinelEnabled == value)
+            {
+                return;
+            }
+
+            _crashSentinelEnabled = value;
+            Save();
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>When true, closing the window hides it to the tray instead of exiting.</summary>
+    public bool MinimizeToTray
+    {
+        get => _minimizeToTray;
+        set
+        {
+            if (_minimizeToTray == value)
+            {
+                return;
+            }
+
+            _minimizeToTray = value;
+            Save();
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    /// When true, CoreFixKit starts minimised to the tray with the current user's Run key
+    /// (<c>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</c>). This is not a shell verb.
+    /// </summary>
+    public bool RunAtStartup
+    {
+        get => _runAtStartup;
+        set
+        {
+            if (_runAtStartup == value)
+            {
+                return;
+            }
+
+            _runAtStartup = value;
+            Save();
+            OnPropertyChanged();
+        }
+    }
+
     public static AppSettings Load()
     {
         var settings = new AppSettings();
@@ -106,6 +167,9 @@ public sealed class AppSettings : INotifyPropertyChanged
                 settings._sendToRecycleBin = data.SendToRecycleBin;
                 settings._confirmBeforeKill = data.ConfirmBeforeKill;
                 settings._explorerContextMenuEnabled = data.ExplorerContextMenuEnabled;
+                settings._crashSentinelEnabled = data.CrashSentinelEnabled;
+                settings._minimizeToTray = data.MinimizeToTray;
+                settings._runAtStartup = data.RunAtStartup;
             }
         }
         catch
@@ -126,7 +190,10 @@ public sealed class AppSettings : INotifyPropertyChanged
             {
                 SendToRecycleBin = _sendToRecycleBin,
                 ConfirmBeforeKill = _confirmBeforeKill,
-                ExplorerContextMenuEnabled = _explorerContextMenuEnabled
+                ExplorerContextMenuEnabled = _explorerContextMenuEnabled,
+                CrashSentinelEnabled = _crashSentinelEnabled,
+                MinimizeToTray = _minimizeToTray,
+                RunAtStartup = _runAtStartup
             };
 
             File.WriteAllText(SettingsFilePath, JsonSerializer.Serialize(data, SerializerOptions));
@@ -147,5 +214,11 @@ public sealed class AppSettings : INotifyPropertyChanged
         public bool ConfirmBeforeKill { get; set; } = true;
 
         public bool ExplorerContextMenuEnabled { get; set; } = false;
+
+        public bool CrashSentinelEnabled { get; set; } = true;
+
+        public bool MinimizeToTray { get; set; } = false;
+
+        public bool RunAtStartup { get; set; } = false;
     }
 }

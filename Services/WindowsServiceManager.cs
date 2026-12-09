@@ -301,7 +301,7 @@ public static class WindowsServiceManager
         if (IsProtectedService(serviceName))
         {
             return OperationOutcome.Fail(
-                $"The Windows service {serviceName} is marked as OS-critical and cannot be stopped by WhyCan'tIDelete.");
+                $"The Windows service {serviceName} is marked as OS-critical and cannot be stopped by CoreFixKit.");
         }
 
         IntPtr scm = NativeMethods.OpenSCManagerW(null, null, NativeMethods.SC_MANAGER_CONNECT);
@@ -325,7 +325,7 @@ public static class WindowsServiceManager
             {
                 int error = Marshal.GetLastWin32Error();
                 string hint = error == NativeMethods.ERROR_ACCESS_DENIED
-                    ? " Restart WhyCan'tIDelete as Administrator."
+                    ? " Restart CoreFixKit as Administrator."
                     : string.Empty;
 
                 return OperationOutcome.Fail(

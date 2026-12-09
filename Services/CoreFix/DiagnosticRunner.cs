@@ -97,6 +97,9 @@ public static class DiagnosticRunner
 
     private static object BuildDiagnosePePayload(DependencyAuditResult result) => new
     {
+        // CoreFixLib reports must carry the versioned CoreFix schema, exactly like the CrashFix
+        // payloads and the exported UI report.
+        schemaVersion = CoreFixSchema.Version,
         success = result.Success,
         error = result.Error,
         inputPath = result.InputPath,

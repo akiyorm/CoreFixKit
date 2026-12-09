@@ -115,7 +115,33 @@ public static class WerReportReader
             .ToList();
     }
 
-    private static IEnumerable<string> EnumerateReportFiles()
+    /// <summary>
+    /// Standard WER folders that exist on this PC. Exposed so the tray sentinel can watch exactly
+    /// the same roots the inventory scan reads, without duplicating the path logic.
+    /// </summary>
+    public static IReadOnlyList<string> GetStandardReportDirectories()
+    {
+        var existing = new List<string>();
+
+        foreach (string root in BuildSearchRoots())
+        {
+            try
+            {
+                if (Directory.Exists(root))
+                {
+                    existing.Add(root);
+                }
+            }
+            catch
+            {
+                // A protected or invalid root is simply not watched.
+            }
+        }
+
+        return existing;
+    }
+
+    private static List<string> BuildSearchRoots()
     {
         var roots = new List<string>();
 
@@ -151,7 +177,12 @@ public static class WerReportReader
             Add(windows, "SystemTemp");
         }
 
-        foreach (string root in roots)
+        return roots;
+    }
+
+    private static IEnumerable<string> EnumerateReportFiles()
+    {
+        foreach (string root in BuildSearchRoots())
         {
             IEnumerable<string> files;
             try
