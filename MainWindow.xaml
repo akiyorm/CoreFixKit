@@ -2,117 +2,91 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="WhyCan'tIDelete"
-        Width="1380"
-        Height="860"
-        MinWidth="1280"
-        MinHeight="720"
+        Width="390"
+        Height="660"
+        MinWidth="360"
+        MinHeight="580"
         WindowStartupLocation="CenterScreen"
-        Background="{StaticResource BgBrush}"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="CanMinimize"
+        ShowInTaskbar="True"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
         AllowDrop="True"
-        Drop="Window_Drop"
-        DragEnter="Window_DragEnter"
-        DragOver="Window_DragOver"
-        DragLeave="Window_DragLeave"
+        FontFamily="Segoe UI Variable Text, Segoe UI"
         Loaded="Window_Loaded"
         Closing="Window_Closing"
         SourceInitialized="Window_SourceInitialized"
-        UseLayoutRounding="True"
-        SnapsToDevicePixels="True">
+        DragEnter="Window_DragEnter"
+        DragOver="Window_DragOver"
+        DragLeave="Window_DragLeave"
+        Drop="Window_Drop"
+        PreviewKeyDown="Window_PreviewKeyDown">
 
-    <Grid Margin="18">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+    <Window.Resources>
+        <Style x:Key="EvidenceLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="9.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+            <Setter Property="Margin" Value="0,0,0,2" />
+        </Style>
 
-        <!-- ============================================================ HEADER -->
-        <Grid Grid.Row="0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
+        <Style x:Key="EvidenceValue" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
 
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Width="42"
-                        Height="42"
-                        CornerRadius="11"
-                        Background="#17233A"
-                        BorderBrush="{StaticResource AccentBrush}"
-                        BorderThickness="1"
-                        Margin="0,0,13,0">
-                    <TextBlock Text="W"
-                               FontSize="22"
-                               FontWeight="Bold"
-                               Foreground="{StaticResource AccentBrush}"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Center" />
-                </Border>
+        <Style x:Key="SettingsTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+        </Style>
 
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="WhyCan'tIDelete"
-                               FontSize="23"
-                               FontWeight="SemiBold" />
-                    <TextBlock Text="File Unlocker · Process Inspector · Safe Remover"
-                               Style="{StaticResource Caption}"
-                               Margin="0,2,0,0" />
-                </StackPanel>
-            </StackPanel>
+        <Style x:Key="SettingsSubtitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="0,2,0,0" />
+        </Style>
 
-            <StackPanel Grid.Column="1"
-                        Orientation="Horizontal"
-                        VerticalAlignment="Center">
-                <Border x:Name="PrivilegeBadge"
-                        CornerRadius="13"
-                        Padding="11,5"
-                        Background="#2A2418"
-                        BorderBrush="#5C4A22"
-                        BorderThickness="1"
-                        Margin="0,0,10,0">
-                    <StackPanel Orientation="Horizontal">
-                        <Ellipse x:Name="PrivilegeDot"
-                                 Width="7"
-                                 Height="7"
-                                 Fill="{StaticResource WarningBrush}"
-                                 VerticalAlignment="Center"
-                                 Margin="0,0,7,0" />
-                        <TextBlock x:Name="PrivilegeText"
-                                   Text="Standard User"
-                                   FontSize="10.5"
-                                   FontWeight="SemiBold"
-                                   Foreground="#F0C46A"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
-                </Border>
+        <Style x:Key="Hairline" TargetType="Border">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Background" Value="{StaticResource BorderBrush}" />
+            <Setter Property="Margin" Value="14,0" />
+        </Style>
+    </Window.Resources>
 
-                <Button x:Name="ElevateButton"
-                        Content="Restart as Administrator"
-                        Style="{StaticResource WarningButton}"
-                        Margin="0,0,8,0"
-                        Click="ElevateButton_Click"
-                        ToolTip="Relaunch this application elevated. The current target path is preserved." />
+    <Grid>
+        <Border x:Name="WindowFrame"
+                Margin="12"
+                CornerRadius="20"
+                Background="{StaticResource BgPrimaryBrush}"
+                BorderBrush="{StaticResource WindowBorderBrush}"
+                BorderThickness="1">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="24"
+                                  ShadowDepth="0"
+                                  Opacity="0.55"
+                                  Color="#000000" />
+            </Border.Effect>
 
-                <Button x:Name="ContextMenuButton"
-                        Content="Add Explorer Context Menu"
-                        Style="{StaticResource GhostButton}"
-                        Click="ContextMenuButton_Click"
-                        ToolTip="Registers a per-user Explorer context menu entry (HKCU, no administrator required)." />
-            </StackPanel>
-        </Grid>
-
-        <!-- ============================================================ TARGET -->
-        <Border Grid.Row="1"
-                Style="{StaticResource Card}"
-                Margin="0,16,0,0">
             <Grid>
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="44" />
+                    <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <Grid Grid.Row="0">
+                <!-- ============================================================
+                     CUSTOM CHROME
+                     ============================================================ -->
+                <Grid Grid.Row="0"
+                      Margin="14,8,10,0"
+                      MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
@@ -120,586 +94,1098 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <TextBox x:Name="PathBox"
-                             Grid.Column="0"
-                             Height="38"
-                             FontSize="13"
-                             VerticalContentAlignment="Center"
-                             KeyDown="PathBox_KeyDown"
-                             ToolTip="Type or paste a file or folder path, then press Enter or Scan." />
+                    <Button x:Name="BackButton"
+                            Grid.Column="0"
+                            Style="{StaticResource IconButton}"
+                            Width="26"
+                            Height="26"
+                            Margin="0,0,4,0"
+                            Visibility="Collapsed"
+                            ToolTip="Back"
+                            Click="BackButton_Click">
+                        <Viewbox Width="11" Height="11">
+                            <Path Data="M9,1.5 L3,7.5 L9,13.5"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.7"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"
+                                  Fill="Transparent" />
+                        </Viewbox>
+                    </Button>
 
-                    <Button x:Name="BrowseFileButton"
-                            Grid.Column="1"
-                            Content="Browse File"
-                            Style="{StaticResource BaseButton}"
-                            Height="38"
-                            Margin="8,0,0,0"
-                            Click="BrowseFileButton_Click" />
-
-                    <Button x:Name="BrowseFolderButton"
-                            Grid.Column="2"
-                            Content="Browse Folder"
-                            Style="{StaticResource BaseButton}"
-                            Height="38"
-                            Margin="8,0,0,0"
-                            Click="BrowseFolderButton_Click" />
-
-                    <Button x:Name="ScanButton"
-                            Grid.Column="3"
-                            Content="Scan / Refresh"
-                            Style="{StaticResource PrimaryButton}"
-                            Height="38"
-                            MinWidth="128"
-                            Margin="8,0,0,0"
-                            Click="ScanButton_Click" />
-
-                    <Button x:Name="ClearButton"
-                            Grid.Column="4"
-                            Content="Clear"
-                            Style="{StaticResource GhostButton}"
-                            Height="38"
-                            Margin="8,0,0,0"
-                            Click="ClearButton_Click" />
-                </Grid>
-
-                <Grid Grid.Row="1" Margin="0,10,0,0">
-                    <TextBlock Text="Tip: drag and drop any file or folder onto this window. Locks owned by protected processes require Administrator rights."
-                               Style="{StaticResource Caption}"
-                               Margin="0,0,300,0"
+                    <TextBlock x:Name="TitleText"
+                               Grid.Column="1"
+                               Text="{Binding PageTitle}"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="TargetSummaryText"
-                               HorizontalAlignment="Right"
-                               Style="{StaticResource Caption}"
-                               Text="No target selected" />
-                </Grid>
-            </Grid>
-        </Border>
 
-        <!-- ============================================================ CONTENT -->
-        <Grid Grid.Row="2" Margin="0,16,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="2.7*" />
-                <ColumnDefinition Width="1.3*" />
-            </Grid.ColumnDefinitions>
-
-            <!-- Locking processes -->
-            <Border Grid.Column="0"
-                    Style="{StaticResource Card}"
-                    Padding="0"
-                    Margin="0,0,16,0">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <Grid Grid.Row="0" Margin="14,12,14,6">
+                    <Button x:Name="AdminPillButton"
+                            Grid.Column="2"
+                            Style="{StaticResource BaseButton}"
+                            Height="22"
+                            MinHeight="0"
+                            Padding="8,2"
+                            Margin="0,0,4,0"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            FontSize="9"
+                            Foreground="{StaticResource AmberTextBrush}"
+                            ToolTip="Administrator (SeDebugPrivilege) status. Click to elevate."
+                            Click="AdminPill_Click">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="Locking processes"
-                                       Style="{StaticResource SectionTitle}" />
-                            <Border Background="#232A31"
-                                    CornerRadius="8"
-                                    Padding="7,1"
-                                    Margin="8,0,0,0"
-                                    VerticalAlignment="Center">
-                                <TextBlock x:Name="ProcessCountText"
-                                           Text="0"
-                                           FontSize="10.5"
-                                           FontWeight="SemiBold"
-                                           Foreground="{StaticResource MutedBrush}" />
+                            <Viewbox Width="10" Height="10" Margin="0,0,4,0">
+                                <Path Data="M12,2 L20,5 V11 C20,16 16.4,20.3 12,22 C7.6,20.3 4,16 4,11 V5 Z"
+                                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                            </Viewbox>
+                            <TextBlock Text="{Binding AdminPillText}"
+                                       FontSize="9"
+                                       FontWeight="Bold"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="GearButton"
+                            Grid.Column="3"
+                            Style="{StaticResource IconButton}"
+                            Margin="0,0,2,0"
+                            ToolTip="Settings"
+                            Click="Gear_Click">
+                        <Viewbox Width="13" Height="13">
+                            <Path Data="M19.14,12.94 C19.18,12.64 19.2,12.33 19.2,12 C19.2,11.68 19.18,11.36 19.13,11.06 L21.16,9.48 C21.34,9.34 21.39,9.07 21.28,8.87 L19.36,5.55 C19.24,5.33 18.99,5.26 18.77,5.33 L16.38,6.29 C15.88,5.91 15.35,5.59 14.76,5.35 L14.4,2.81 C14.36,2.57 14.16,2.4 13.92,2.4 L10.08,2.4 C9.84,2.4 9.65,2.57 9.61,2.81 L9.25,5.35 C8.66,5.59 8.12,5.92 7.63,6.29 L5.24,5.33 C5.02,5.25 4.77,5.33 4.65,5.55 L2.74,8.87 C2.62,9.08 2.66,9.34 2.86,9.48 L4.89,11.06 C4.84,11.36 4.8,11.69 4.8,12 C4.8,12.31 4.82,12.64 4.87,12.94 L2.86,14.52 C2.66,14.66 2.62,14.93 2.74,15.13 L4.65,18.45 C4.77,18.67 5.02,18.74 5.24,18.67 L7.63,17.71 C8.12,18.09 8.66,18.41 9.24,18.65 L9.61,21.19 C9.65,21.43 9.84,21.6 10.08,21.6 L13.92,21.6 C14.16,21.6 14.35,21.43 14.39,21.19 L14.76,18.65 C15.35,18.41 15.88,18.09 16.38,17.71 L18.77,18.67 C18.99,18.74 19.24,18.67 19.36,18.45 L21.28,15.13 C21.39,14.93 21.34,14.66 21.16,14.52 Z M12,15.6 C10.02,15.6 8.4,13.98 8.4,12 C8.4,10.02 10.02,8.4 12,8.4 C13.98,8.4 15.6,10.02 15.6,12 C15.6,13.98 13.98,15.6 12,15.6 Z"
+                                  Fill="{StaticResource TextSecondaryBrush}" />
+                        </Viewbox>
+                    </Button>
+
+                    <Button Grid.Column="4"
+                            Style="{StaticResource IconButton}"
+                            ToolTip="Minimize"
+                            Click="Minimize_Click">
+                        <Path Data="M4,8 L16,8"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.6"
+                              StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round" />
+                    </Button>
+
+                    <Button Grid.Column="5"
+                            Style="{StaticResource CloseWindowButton}"
+                            ToolTip="Close"
+                            Click="Close_Click">
+                        <Path Data="M4.5,4.5 L13.5,13.5 M13.5,4.5 L4.5,13.5"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.6"
+                              StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round" />
+                    </Button>
+                </Grid>
+
+                <!-- ============================================================
+                     PAGE HOST
+                     ============================================================ -->
+                <Grid x:Name="PageHost" Grid.Row="1" ClipToBounds="True">
+
+                    <!-- PAGE 1: HOME ORB -->
+                    <Grid x:Name="PageHome">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <StackPanel Grid.Row="0"
+                                    VerticalAlignment="Center"
+                                    Margin="18,4,18,0">
+
+                            <Grid Width="178"
+                                  Height="178"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center">
+                                <Ellipse x:Name="OrbHalo"
+                                         Width="168"
+                                         Height="168"
+                                         Opacity="0.16"
+                                         RenderTransformOrigin="0.5,0.5">
+                                    <Ellipse.Fill>
+                                        <RadialGradientBrush>
+                                            <GradientStop Color="#3B82F6" Offset="0" />
+                                            <GradientStop Color="#663B82F6" Offset="0.5" />
+                                            <GradientStop Color="#003B82F6" Offset="1" />
+                                        </RadialGradientBrush>
+                                    </Ellipse.Fill>
+                                    <Ellipse.RenderTransform>
+                                        <ScaleTransform x:Name="OrbHaloScale" ScaleX="1" ScaleY="1" />
+                                    </Ellipse.RenderTransform>
+                                </Ellipse>
+
+                                <Ellipse x:Name="OrbRingOuter"
+                                         Width="176"
+                                         Height="176"
+                                         Stroke="{StaticResource AccentBlueBrush}"
+                                         StrokeThickness="1.2"
+                                         Opacity="0.55"
+                                         RenderTransformOrigin="0.5,0.5">
+                                    <Ellipse.RenderTransform>
+                                        <ScaleTransform x:Name="OrbRingOuterScale" ScaleX="1" ScaleY="1" />
+                                    </Ellipse.RenderTransform>
+                                </Ellipse>
+
+                                <Ellipse x:Name="OrbRingInner"
+                                         Width="140"
+                                         Height="140"
+                                         Stroke="{StaticResource AccentBlueBrush}"
+                                         StrokeThickness="1"
+                                         Opacity="0.4"
+                                         RenderTransformOrigin="0.5,0.5">
+                                    <Ellipse.RenderTransform>
+                                        <ScaleTransform x:Name="OrbRingInnerScale" ScaleX="1" ScaleY="1" />
+                                    </Ellipse.RenderTransform>
+                                </Ellipse>
+
+                                <Ellipse x:Name="OrbSweep"
+                                         Width="158"
+                                         Height="158"
+                                         Stroke="{StaticResource AccentBlueBrush}"
+                                         StrokeThickness="2"
+                                         StrokeDashArray="0.5 3.5"
+                                         StrokeStartLineCap="Round"
+                                         StrokeEndLineCap="Round"
+                                         Visibility="Collapsed"
+                                         RenderTransformOrigin="0.5,0.5">
+                                    <Ellipse.RenderTransform>
+                                        <RotateTransform x:Name="OrbSweepRotate" Angle="0" />
+                                    </Ellipse.RenderTransform>
+                                </Ellipse>
+
+                                <Ellipse Width="100"
+                                         Height="100"
+                                         Fill="#10141A"
+                                         Stroke="{StaticResource BorderBrush}"
+                                         StrokeThickness="1" />
+
+                                <Path x:Name="OrbIconLock"
+                                      Width="32"
+                                      Height="32"
+                                      Stretch="Uniform"
+                                      Fill="{StaticResource AccentBlueBrush}"
+                                      Data="M12,2 C8.7,2 6,4.7 6,8 L6,9 L4,9 C3.45,9 3,9.45 3,10 L3,20 C3,20.55 3.45,21 4,21 L20,21 C20.55,21 21,20.55 21,20 L21,10 C21,9.45 20.55,9 20,9 L18,9 L18,8 C18,4.7 15.3,2 12,2 Z M12,4 C14.2,4 16,5.8 16,8 L16,9 L8,9 L8,8 C8,5.8 9.8,4 12,4 Z M12,13 C13.1,13 14,13.9 14,15 C14,16.1 13.1,17 12,17 C10.9,17 10,16.1 10,15 C10,13.9 10.9,13 12,13 Z" />
+
+                                <Path x:Name="OrbIconCheck"
+                                      Width="34"
+                                      Height="34"
+                                      Stretch="Uniform"
+                                      Stroke="{StaticResource AccentEmeraldBrush}"
+                                      StrokeThickness="2.4"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round"
+                                      Fill="Transparent"
+                                      Visibility="Collapsed"
+                                      Data="M4,12.5 L9.5,18 L20,6.5" />
+
+                                <Path x:Name="OrbIconSearch"
+                                      Width="32"
+                                      Height="32"
+                                      Stretch="Uniform"
+                                      Stroke="{StaticResource AccentBlueBrush}"
+                                      StrokeThickness="2.2"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      Fill="Transparent"
+                                      Visibility="Collapsed"
+                                      Data="M10.5,3 A7.5,7.5 0 1 1 10.5,18 A7.5,7.5 0 1 1 10.5,3 M16,16 L21,21" />
+
+                                <Path x:Name="OrbIconWarn"
+                                      Width="34"
+                                      Height="34"
+                                      Stretch="Uniform"
+                                      Stroke="{StaticResource AccentAmberBrush}"
+                                      StrokeThickness="2"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round"
+                                      Fill="Transparent"
+                                      Visibility="Collapsed"
+                                      Data="M12,3.5 L22,20.5 L2,20.5 Z M12,9.5 L12,14.5 M12,17.4 L12,17.5" />
+                            </Grid>
+
+                            <TextBlock Text="{Binding OrbTitle}"
+                                       Margin="0,14,0,0"
+                                       HorizontalAlignment="Center"
+                                       TextAlignment="Center"
+                                       TextWrapping="Wrap"
+                                       FontSize="15"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}" />
+
+                            <TextBlock Text="{Binding OrbSubtitle}"
+                                       Width="278"
+                                       Margin="0,6,0,0"
+                                       HorizontalAlignment="Center"
+                                       TextAlignment="Center"
+                                       TextWrapping="Wrap"
+                                       LineHeight="16"
+                                       FontSize="11"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+
+                            <StackPanel x:Name="OrbActions"
+                                        Orientation="Horizontal"
+                                        HorizontalAlignment="Center"
+                                        Margin="0,12,0,0">
+                                <Button x:Name="OrbViewLocksButton"
+                                        Content="View Locks"
+                                        Style="{StaticResource PrimaryPill}"
+                                        Height="36"
+                                        Padding="20,0"
+                                        Visibility="Collapsed"
+                                        Click="OrbViewLocks_Click" />
+
+                                <Button x:Name="OrbDeleteButton"
+                                        Style="{StaticResource EmeraldPill}"
+                                        Height="36"
+                                        Padding="18,0"
+                                        Visibility="Collapsed"
+                                        Click="HomeDeleteNow_Click">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Viewbox Width="12" Height="12" Margin="0,0,6,0">
+                                            <Path Data="M4,7 H20 M9,7 V4 H15 V7 M6,7 L7,21 H17 L18,7 M10,11 V17 M14,11 V17"
+                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                  StrokeThickness="1.6"
+                                                  StrokeStartLineCap="Round"
+                                                  StrokeEndLineCap="Round"
+                                                  StrokeLineJoin="Round"
+                                                  Fill="Transparent" />
+                                        </Viewbox>
+                                        <TextBlock Text="Delete Now" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button x:Name="OrbDeletePermButton"
+                                        Content="Delete Permanently (Shift+Del)"
+                                        Style="{StaticResource LinkButton}"
+                                        Margin="10,0,0,0"
+                                        VerticalAlignment="Center"
+                                        Visibility="Collapsed"
+                                        Click="HomeDeletePermanent_Click" />
+                            </StackPanel>
+
+                            <Border x:Name="HomeTargetChip"
+                                    Margin="0,12,0,0"
+                                    Padding="10,7"
+                                    CornerRadius="10"
+                                    Background="#101318"
+                                    BorderBrush="{StaticResource BorderBrush}"
+                                    BorderThickness="1"
+                                    HorizontalAlignment="Center"
+                                    MaxWidth="300"
+                                    Visibility="{Binding HasTarget, Converter={StaticResource BoolToVis}}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Viewbox Width="13" Height="13" Margin="0,0,7,0">
+                                        <Path Data="M6,2 H14 L19,7 V22 H6 Z M14,2 V7 H19"
+                                              Stroke="{StaticResource AccentBlueBrush}"
+                                              StrokeThickness="1.6"
+                                              StrokeLineJoin="Round"
+                                              Fill="Transparent" />
+                                    </Viewbox>
+                                    <TextBlock Text="{Binding TargetName}"
+                                               FontSize="11"
+                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding TargetPath}" />
+                                    <TextBlock Text="{Binding TargetKindLabel}"
+                                               Margin="7,0,0,0"
+                                               FontSize="9"
+                                               FontWeight="Bold"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
                             </Border>
                         </StackPanel>
 
-                        <TextBlock x:Name="ScanModeText"
-                                   HorizontalAlignment="Right"
-                                   VerticalAlignment="Center"
-                                   Style="{StaticResource Caption}"
-                                   Text="No scan yet" />
+                        <StackPanel Grid.Row="1" Margin="18,0,18,14">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="10" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <Button Grid.Column="0"
+                                        Style="{StaticResource PrimaryPill}"
+                                        Height="48"
+                                        Click="BrowseFile_Click">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Viewbox Width="14" Height="14" Margin="0,0,7,0">
+                                            <Path Data="M6,2 H14 L19,7 V22 H6 Z M14,2 V7 H19"
+                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                  StrokeThickness="1.6"
+                                                  StrokeLineJoin="Round"
+                                                  Fill="Transparent" />
+                                        </Viewbox>
+                                        <TextBlock Text="Select File" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button Grid.Column="2"
+                                        Style="{StaticResource SecondaryPill}"
+                                        Height="48"
+                                        Click="BrowseFolder_Click">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Viewbox Width="14" Height="14" Margin="0,0,7,0">
+                                            <Path Data="M3,6 H10 L12,8 H21 V20 H3 Z"
+                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                  StrokeThickness="1.6"
+                                                  StrokeLineJoin="Round"
+                                                  Fill="Transparent" />
+                                        </Viewbox>
+                                        <TextBlock Text="Select Folder" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+
+                            <Border Margin="0,9,0,0"
+                                    Padding="10,6"
+                                    CornerRadius="10"
+                                    Background="#0F1216"
+                                    BorderBrush="{StaticResource BorderBrush}"
+                                    BorderThickness="1">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse x:Name="PrivilegeDot"
+                                             Width="6"
+                                             Height="6"
+                                             Margin="0,0,7,0"
+                                             VerticalAlignment="Center"
+                                             Fill="{StaticResource AccentEmeraldBrush}" />
+                                    <TextBlock FontSize="9.5"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               TextTrimming="CharacterEllipsis">
+                                        <Run Text="Running with " /><Run Text="{Binding PrivilegeText, Mode=OneWay}" />
+                                    </TextBlock>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
                     </Grid>
 
-                    <ListView x:Name="ProcessList"
-                              Grid.Row="1"
-                              Margin="6,0,6,0"
-                              SelectionMode="Single"
-                              SelectionChanged="ProcessList_SelectionChanged">
-                        <ListView.View>
-                            <GridView>
-                                <GridViewColumn Header="Process" Width="200">
-                                    <GridViewColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <StackPanel Orientation="Horizontal">
-                                                <Border Width="28"
-                                                        Height="28"
-                                                        Background="#101418"
-                                                        CornerRadius="5"
-                                                        Margin="0,0,9,0">
-                                                    <Image Source="{Binding Icon}"
-                                                           Width="18"
-                                                           Height="18"
-                                                           Stretch="Uniform" />
-                                                </Border>
-                                                <StackPanel VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding DisplayName}"
-                                                               FontSize="12"
-                                                               FontWeight="SemiBold"
-                                                               MaxWidth="150"
-                                                               TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="{Binding ProcessLineText}"
-                                                               FontSize="10"
-                                                               Foreground="{StaticResource MutedBrush}"
-                                                               MaxWidth="150"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               ToolTip="{Binding ServiceSummaryText}" />
-                                                </StackPanel>
-                                            </StackPanel>
-                                        </DataTemplate>
-                                    </GridViewColumn.CellTemplate>
-                                </GridViewColumn>
-
-                                <GridViewColumn Header="PID" Width="50">
-                                    <GridViewColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding ProcessId}"
-                                                       FontSize="11.5"
-                                                       Foreground="{StaticResource MutedBrush}"
-                                                       VerticalAlignment="Center" />
-                                        </DataTemplate>
-                                    </GridViewColumn.CellTemplate>
-                                </GridViewColumn>
-
-                                <GridViewColumn Header="Risk / Status" Width="115">
-                                    <GridViewColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <Border Background="{Binding Risk, Converter={StaticResource RiskToBrush}}"
-                                                    CornerRadius="9"
-                                                    Padding="7,2"
-                                                    HorizontalAlignment="Left">
-                                                <TextBlock Text="{Binding RiskLabel}"
-                                                           FontSize="9"
-                                                           FontWeight="Bold"
-                                                           Foreground="White" />
-                                            </Border>
-                                        </DataTemplate>
-                                    </GridViewColumn.CellTemplate>
-                                </GridViewColumn>
-
-                                <GridViewColumn Header="Detection" Width="100">
-                                    <GridViewColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding MethodText}"
-                                                       FontSize="10"
-                                                       TextWrapping="Wrap"
-                                                       Foreground="{StaticResource MutedBrush}"
-                                                       VerticalAlignment="Center" />
-                                        </DataTemplate>
-                                    </GridViewColumn.CellTemplate>
-                                </GridViewColumn>
-
-                                <GridViewColumn Header="Lock Type" Width="170">
-                                    <GridViewColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding LockTypeText}"
-                                                       FontSize="9.5"
-                                                       TextWrapping="Wrap"
-                                                       Foreground="{StaticResource MutedBrush}"
-                                                       ToolTip="{Binding LockTypeText}"
-                                                       VerticalAlignment="Center" />
-                                        </DataTemplate>
-                                    </GridViewColumn.CellTemplate>
-                                </GridViewColumn>
-
-                                <GridViewColumn Header="Executable" Width="170">
-                                    <GridViewColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding ExecutablePathText}"
-                                                       FontSize="10"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       Foreground="{StaticResource MutedBrush}"
-                                                       ToolTip="{Binding ExecutablePathText}"
-                                                       VerticalAlignment="Center" />
-                                        </DataTemplate>
-                                    </GridViewColumn.CellTemplate>
-                                </GridViewColumn>
-
-                                <GridViewColumn Header="Lock evidence" Width="140">
-                                    <GridViewColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding LockedFilesSummary}"
-                                                       FontSize="10.5"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       Foreground="{StaticResource MutedBrush}"
-                                                       ToolTip="{Binding LockedFilesSummary}"
-                                                       VerticalAlignment="Center" />
-                                        </DataTemplate>
-                                    </GridViewColumn.CellTemplate>
-                                </GridViewColumn>
-                            </GridView>
-                        </ListView.View>
-                    </ListView>
-
-                    <!-- Unlock actions -->
-                    <Border Grid.Row="2"
-                            BorderBrush="{StaticResource BorderBrush}"
-                            BorderThickness="0,1,0,0"
-                            Padding="14,10">
-                        <StackPanel>
-                            <TextBlock Text="UNLOCK ACTIONS"
-                                       FontSize="9.5"
-                                       FontWeight="Bold"
-                                       Foreground="{StaticResource MutedBrush}" />
-
-                            <WrapPanel Margin="0,8,0,0">
-                                <Button x:Name="CloseHandleButton"
-                                        Content="Close Handle (No Kill)"
-                                        Style="{StaticResource PrimaryButton}"
-                                        Margin="0,0,8,8"
-                                        IsEnabled="False"
-                                        Click="CloseHandleButton_Click"
-                                        ToolTip="Closes the captured NT file handle inside the process without terminating it." />
-
-                                <Button x:Name="KillSelectedButton"
-                                        Content="Kill Selected Process"
-                                        Style="{StaticResource DangerButton}"
-                                        Margin="0,0,8,8"
-                                        IsEnabled="False"
-                                        Click="KillSelectedButton_Click" />
-
-                                <Button x:Name="KillAllButton"
-                                        Content="Kill All Locking Processes"
-                                        Style="{StaticResource DangerButton}"
-                                        Margin="0,0,8,8"
-                                        IsEnabled="False"
-                                        Click="KillAllButton_Click" />
-
-                                <Button x:Name="RestartExplorerButton"
-                                        Content="Restart Windows Explorer"
-                                        Style="{StaticResource WarningButton}"
-                                        Margin="0,0,8,8"
-                                        IsEnabled="False"
-                                        Click="RestartExplorerButton_Click"
-                                        ToolTip="Recycles explorer.exe to release folder preview and thumbnail locks." />
-
-                                <Button x:Name="StopServiceButton"
-                                        Content="Stop Service"
-                                        Style="{StaticResource WarningButton}"
-                                        Margin="0,0,8,8"
-                                        IsEnabled="False"
-                                        Click="StopServiceButton_Click"
-                                        ToolTip="Stops the single attributable, stoppable Windows service (for example a WSearch or Print Spooler lock)." />
-                            </WrapPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- File operations -->
-                    <Border Grid.Row="3"
-                            BorderBrush="{StaticResource BorderBrush}"
-                            BorderThickness="0,1,0,0"
-                            Padding="14,10">
-                        <StackPanel>
-                            <TextBlock Text="FILE OPERATIONS"
-                                       FontSize="9.5"
-                                       FontWeight="Bold"
-                                       Foreground="{StaticResource MutedBrush}" />
-
-                            <WrapPanel Margin="0,8,0,0">
-                                <Button x:Name="RecycleButton"
-                                        Content="Move to Recycle Bin"
-                                        Style="{StaticResource WarningButton}"
-                                        Margin="0,0,8,8"
-                                        Click="RecycleButton_Click" />
-
-                                <Button x:Name="ForceDeleteButton"
-                                        Content="Permanent Force Delete"
-                                        Style="{StaticResource DangerButton}"
-                                        Margin="0,0,8,8"
-                                        Click="ForceDeleteButton_Click" />
-
-                                <Button x:Name="RenameMoveButton"
-                                        Content="Rename / Move"
-                                        Style="{StaticResource BaseButton}"
-                                        Margin="0,0,8,8"
-                                        Click="RenameMoveButton_Click" />
-
-                                <Button x:Name="RebootDeleteButton"
-                                        Content="Delete on Next Reboot"
-                                        Style="{StaticResource DangerButton}"
-                                        Margin="0,0,8,8"
-                                        Click="RebootDeleteButton_Click"
-                                        ToolTip="Schedules deletion with MoveFileEx(MOVEFILE_DELAY_UNTIL_REBOOT). Requires Administrator." />
-                            </WrapPanel>
-                        </StackPanel>
-                    </Border>
-                </Grid>
-            </Border>
-
-            <!-- Details + diagnostics -->
-            <Grid Grid.Column="1">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-
-                <Border Grid.Row="0" Style="{StaticResource Card}">
-                    <Grid>
+                    <!-- PAGE 2: LOCK RESULTS -->
+                    <Grid x:Name="PageResults" Visibility="Collapsed">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <Grid Grid.Row="0">
-                            <TextBlock Text="Selection"
-                                       Style="{StaticResource SectionTitle}" />
-                            <TextBlock x:Name="SelectionHint"
-                                       HorizontalAlignment="Right"
-                                       VerticalAlignment="Center"
-                                       Style="{StaticResource Caption}"
-                                       Text="Pick a process" />
-                        </Grid>
+                        <Border Grid.Row="0"
+                                Style="{StaticResource Card}"
+                                Margin="16,4,16,10"
+                                Padding="12,10">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
 
-                        <TextBlock x:Name="NoSelectionText"
-                                   Grid.Row="1"
-                                   Margin="20"
-                                   Text="Select a locking process to inspect its executable, window title and the exact file handles it owns."
-                                   TextWrapping="Wrap"
-                                   TextAlignment="Center"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center"
-                                   MaxWidth="280"
-                                   Foreground="{StaticResource MutedBrush}" />
+                                <Border Width="38"
+                                        Height="38"
+                                        CornerRadius="11"
+                                        Background="#16233A"
+                                        BorderBrush="#2A4A78"
+                                        BorderThickness="1">
+                                    <Grid>
+                                        <Path Width="18"
+                                              Height="18"
+                                              Stretch="Uniform"
+                                              Stroke="{StaticResource BlueTextBrush}"
+                                              StrokeThickness="1.6"
+                                              StrokeLineJoin="Round"
+                                              Fill="Transparent"
+                                              Data="M6,2 H14 L19,7 V22 H6 Z M14,2 V7 H19"
+                                              Visibility="{Binding TargetIsDirectory, Converter={StaticResource InverseBoolToVis}}" />
+                                        <Path Width="18"
+                                              Height="18"
+                                              Stretch="Uniform"
+                                              Stroke="{StaticResource BlueTextBrush}"
+                                              StrokeThickness="1.6"
+                                              StrokeLineJoin="Round"
+                                              Fill="Transparent"
+                                              Data="M3,6 H10 L12,8 H21 V20 H3 Z"
+                                              Visibility="{Binding TargetIsDirectory, Converter={StaticResource BoolToVis}}" />
+                                    </Grid>
+                                </Border>
 
-                        <ScrollViewer x:Name="DetailsPanel"
-                                      Grid.Row="1"
-                                      Margin="0,12,0,0"
-                                      VerticalScrollBarVisibility="Auto"
-                                      Visibility="Collapsed">
-                            <StackPanel>
-                                <StackPanel Orientation="Horizontal">
-                                    <Border Width="42"
-                                            Height="42"
-                                            CornerRadius="8"
-                                            Background="#101418"
-                                            Margin="0,0,12,0">
-                                        <Image Source="{Binding Icon}"
-                                               Width="25"
-                                               Height="25"
-                                               Stretch="Uniform" />
-                                    </Border>
-
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding DisplayName}"
-                                                   FontSize="16"
-                                                   FontWeight="SemiBold"
-                                                   TextWrapping="Wrap"
-                                                   MaxWidth="270" />
-                                        <TextBlock Text="{Binding ProcessName}"
-                                                   Style="{StaticResource Caption}" />
-                                    </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding TargetName}"
+                                               FontSize="12.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding TargetPath}" />
+                                    <TextBlock Text="{Binding TargetPath}"
+                                               Margin="0,2,0,0"
+                                               FontSize="9.5"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding TargetPath}" />
                                 </StackPanel>
 
-                                <WrapPanel Margin="0,12,0,0">
-                                    <Border Background="{Binding Risk, Converter={StaticResource RiskToBrush}}"
-                                            CornerRadius="9"
-                                            Padding="8,3"
-                                            Margin="0,0,6,6">
-                                        <TextBlock Text="{Binding RiskLabel}"
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border Style="{StaticResource BadgeCount}" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding LockCountText}"
                                                    FontSize="9"
                                                    FontWeight="Bold"
-                                                   Foreground="White" />
+                                                   Foreground="{StaticResource AmberTextBrush}" />
                                     </Border>
 
-                                    <Border Background="#232A31"
-                                            CornerRadius="9"
-                                            Padding="8,3"
-                                            Margin="0,0,6,6">
-                                        <TextBlock Text="{Binding StatusLabel}"
-                                                   FontSize="9"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{StaticResource TextBrush}" />
-                                    </Border>
+                                    <Button Style="{StaticResource IconButton}"
+                                            Width="28"
+                                            Height="28"
+                                            Margin="4,0,0,0"
+                                            ToolTip="Re-scan this target"
+                                            Click="Rescan_Click">
+                                        <Viewbox Width="13" Height="13">
+                                            <Path Data="M17.65,6.35 C16.2,4.9 14.21,4 12,4 C7.58,4 4,7.58 4,12 C4,16.42 7.58,20 12,20 C15.73,20 18.84,17.45 19.73,14 L17.65,14 C16.83,16.33 14.61,18 12,18 C8.69,18 6,15.31 6,12 C6,8.69 8.69,6 12,6 C13.66,6 15.14,6.69 16.22,7.78 L13,11 L20,11 L20,4 Z"
+                                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                        </Viewbox>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
 
-                                    <Border Background="#232A31"
-                                            CornerRadius="9"
-                                            Padding="8,3"
-                                            Margin="0,0,6,6">
-                                        <TextBlock Text="{Binding MethodText}"
-                                                   FontSize="9"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{StaticResource MutedBrush}" />
-                                    </Border>
+                        <ScrollViewer Grid.Row="1"
+                                      Margin="16,0,10,0"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl ItemsSource="{Binding Locks}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Style="{StaticResource LockCardButton}"
+                                                Tag="{Binding}"
+                                                Click="LockCard_Click"
+                                                ToolTip="{Binding LockedFilesSummary}">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
 
-                                    <Border Background="#202733"
-                                            CornerRadius="9"
-                                            Padding="8,3"
-                                            Margin="0,0,6,6"
-                                            ToolTip="{Binding LockTypeText}">
-                                        <TextBlock Text="{Binding LockTypeText}"
-                                                   FontSize="9"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{StaticResource TextBrush}" />
-                                    </Border>
+                                                <Border Width="36"
+                                                        Height="36"
+                                                        CornerRadius="10"
+                                                        Background="#1B2028"
+                                                        BorderBrush="{StaticResource BorderStrongBrush}"
+                                                        BorderThickness="1"
+                                                        VerticalAlignment="Top">
+                                                    <Grid>
+                                                        <TextBlock Text="{Binding ProcessName, Converter={StaticResource Initial}}"
+                                                                   FontSize="13"
+                                                                   FontWeight="Bold"
+                                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                                   HorizontalAlignment="Center"
+                                                                   VerticalAlignment="Center"
+                                                                   Visibility="{Binding Icon, Converter={StaticResource NullToInverseVis}}" />
+                                                        <Image Source="{Binding Icon}"
+                                                               Width="22"
+                                                               Height="22"
+                                                               RenderOptions.BitmapScalingMode="HighQuality"
+                                                               Visibility="{Binding Icon, Converter={StaticResource NullToVis}}" />
+                                                    </Grid>
+                                                </Border>
 
-                                    <Border Background="#3A1618"
-                                            BorderBrush="{StaticResource DangerBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="9"
-                                            Padding="8,3"
-                                            Margin="0,0,6,6"
-                                            Visibility="{Binding IsCritical, Converter={StaticResource BoolToVis}}"
-                                            ToolTip="Kill Process and Close Handle are disabled for this process. Terminating it would bugcheck Windows with CRITICAL_PROCESS_DIED (0xEF).">
-                                        <TextBlock Text="{Binding CriticalBadgeText}"
-                                                   FontSize="9"
-                                                   FontWeight="Bold"
-                                                   Foreground="#FF9B9B" />
-                                    </Border>
-                                </WrapPanel>
+                                                <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding DisplayName}"
+                                                               FontSize="11.5"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                                               TextTrimming="CharacterEllipsis" />
 
-                                <TextBlock Text="EXECUTABLE"
-                                           Style="{StaticResource Caption}"
-                                           Margin="0,8,0,4" />
-                                <TextBlock Text="{Binding ExecutablePathText}"
-                                           FontSize="11"
-                                           TextWrapping="Wrap"
-                                           Foreground="{StaticResource TextBrush}" />
+                                                    <TextBlock Text="{Binding SessionPidText}"
+                                                               Margin="0,2,0,0"
+                                                               FontSize="9.5"
+                                                               Foreground="{StaticResource TextSecondaryBrush}" />
 
-                                <TextBlock Text="WINDOW TITLE"
-                                           Style="{StaticResource Caption}"
-                                           Margin="0,12,0,4" />
-                                <TextBlock Text="{Binding WindowTitleText}"
-                                           FontSize="11"
-                                           TextWrapping="Wrap"
-                                           Foreground="{StaticResource TextBrush}" />
+                                                    <WrapPanel Margin="0,6,0,0">
+                                                        <Border Style="{StaticResource BadgeFile}" Visibility="{Binding HasFileHandleLock, Converter={StaticResource BoolToVis}}">
+                                                            <TextBlock Text="FILE HANDLE" Style="{StaticResource BadgeText}" Foreground="{StaticResource BlueTextBrush}" />
+                                                        </Border>
+                                                        <Border Style="{StaticResource BadgeModule}" Visibility="{Binding LoadedModuleDetected, Converter={StaticResource BoolToVis}}">
+                                                            <TextBlock Text="DLL / MODULE" Style="{StaticResource BadgeText}" Foreground="{StaticResource PurpleTextBrush}" />
+                                                        </Border>
+                                                        <Border Style="{StaticResource BadgeCwd}" Visibility="{Binding CwdDetected, Converter={StaticResource BoolToVis}}">
+                                                            <TextBlock Text="WORKING DIR (CWD)" Style="{StaticResource BadgeText}" Foreground="{StaticResource AmberTextBrush}" />
+                                                        </Border>
+                                                        <Border Style="{StaticResource BadgeService}" Visibility="{Binding HasServices, Converter={StaticResource BoolToVis}}">
+                                                            <TextBlock Text="{Binding ServiceBadgeText}" Style="{StaticResource BadgeText}" Foreground="{StaticResource CyanTextBrush}" />
+                                                        </Border>
+                                                        <Border Style="{StaticResource BadgeCritical}" Visibility="{Binding IsProtected, Converter={StaticResource BoolToVis}}">
+                                                            <TextBlock Text="CRITICAL OS" Style="{StaticResource BadgeText}" Foreground="{StaticResource RoseTextBrush}" />
+                                                        </Border>
+                                                    </WrapPanel>
+                                                </StackPanel>
 
-                                <TextBlock Text="WINDOWS SERVICE ATTRIBUTION"
-                                           Style="{StaticResource Caption}"
-                                           Margin="0,12,0,4" />
-                                <TextBlock Text="{Binding ServiceSummaryText}"
-                                           FontSize="11"
-                                           TextWrapping="Wrap"
-                                           Foreground="{StaticResource TextBrush}" />
+                                                <Viewbox Grid.Column="2" Width="10" Height="10" VerticalAlignment="Center">
+                                                    <Path Data="M3,2 L9,8 L3,14"
+                                                          Stroke="{StaticResource TextMutedBrush}"
+                                                          StrokeThickness="1.6"
+                                                          StrokeStartLineCap="Round"
+                                                          StrokeEndLineCap="Round"
+                                                          Fill="Transparent" />
+                                                </Viewbox>
+                                            </Grid>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
 
-                                <TextBlock Text="PID / HANDLES"
-                                           Style="{StaticResource Caption}"
-                                           Margin="0,12,0,4" />
-                                <TextBlock FontSize="11"
-                                           Foreground="{StaticResource TextBrush}">
-                                    <Run Text="PID " />
-                                    <Run Text="{Binding ProcessId, Mode=OneWay}" />
-                                    <Run Text="  ·  " />
-                                    <Run Text="{Binding HandleCountText, Mode=OneWay}" />
-                                </TextBlock>
+                        <Border Grid.Row="2"
+                                Background="{StaticResource BgPrimaryBrush}"
+                                BorderBrush="{StaticResource BorderBrush}"
+                                BorderThickness="0,1,0,0"
+                                Padding="16,10,16,12">
+                            <StackPanel>
+                                <Button Style="{StaticResource PrimaryPill}"
+                                        Content="Unlock All &amp; Delete"
+                                        IsEnabled="{Binding IsIdle}"
+                                        Click="UnlockAll_Click" />
 
-                                <TextBlock Text="LOCK EVIDENCE (HANDLES / MODULES / CWD)"
-                                           Style="{StaticResource Caption}"
-                                           Margin="0,12,0,5" />
-                                <ListBox ItemsSource="{Binding LockedFiles}"
-                                         Style="{StaticResource FileListBox}"
-                                         ItemContainerStyle="{StaticResource FileListBoxItem}"
-                                         MaxHeight="210"
-                                         ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                                    <ListBox.ItemTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding}"
+                                <Button Content="Schedule Reboot Delete"
+                                        Style="{StaticResource GhostPill}"
+                                        Height="36"
+                                        Margin="0,7,0,0"
+                                        IsEnabled="{Binding IsIdle}"
+                                        Click="ScheduleReboot_Click" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- PAGE 3: INSPECTOR -->
+                    <Grid x:Name="PageInspector" Visibility="Collapsed">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      Padding="16,4,10,16">
+                            <StackPanel>
+                                <Border Style="{StaticResource Card}" Padding="14">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <Border Width="50"
+                                                Height="50"
+                                                CornerRadius="14"
+                                                Background="#1B2028"
+                                                BorderBrush="{StaticResource BorderStrongBrush}"
+                                                BorderThickness="1"
+                                                VerticalAlignment="Top">
+                                            <Grid>
+                                                <TextBlock Text="{Binding SelectedLock.ProcessName, Converter={StaticResource Initial}}"
+                                                           FontSize="18"
+                                                           FontWeight="Bold"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center"
+                                                           Visibility="{Binding SelectedLock.Icon, Converter={StaticResource NullToInverseVis}}" />
+                                                <Image Source="{Binding SelectedLock.Icon}"
+                                                       Width="32"
+                                                       Height="32"
+                                                       RenderOptions.BitmapScalingMode="HighQuality"
+                                                       Visibility="{Binding SelectedLock.Icon, Converter={StaticResource NullToVis}}" />
+                                            </Grid>
+                                        </Border>
+
+                                        <StackPanel Grid.Column="1" Margin="12,0,6,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding SelectedLock.DisplayName}"
+                                                       FontSize="15"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding SelectedLock.SessionPidText}"
+                                                       Margin="0,3,0,0"
                                                        FontSize="10.5"
-                                                       TextWrapping="Wrap" />
-                                        </DataTemplate>
-                                    </ListBox.ItemTemplate>
-                                </ListBox>
+                                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding SelectedLock.ExecutablePathText}"
+                                                       Margin="0,5,0,0"
+                                                       FontFamily="Cascadia Mono, Consolas"
+                                                       FontSize="9"
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       ToolTip="{Binding SelectedLock.ExecutablePath}" />
+                                        </StackPanel>
+
+                                        <Button Grid.Column="2"
+                                                Style="{StaticResource IconButton}"
+                                                Width="28"
+                                                Height="28"
+                                                VerticalAlignment="Top"
+                                                ToolTip="Copy executable path"
+                                                Click="CopyPath_Click">
+                                            <Viewbox Width="13" Height="13">
+                                                <Path Data="M9,9 H21 V21 H9 Z M5,15 H3 V3 H15 V5"
+                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                      StrokeThickness="1.6"
+                                                      StrokeLineJoin="Round"
+                                                      Fill="Transparent" />
+                                            </Viewbox>
+                                        </Button>
+                                    </Grid>
+                                </Border>
+
+                                <Border Margin="0,10,0,0"
+                                        Padding="12"
+                                        CornerRadius="14"
+                                        Background="#2A1417"
+                                        BorderBrush="#5E262C"
+                                        BorderThickness="1"
+                                        Visibility="{Binding SelectedIsProtected, Converter={StaticResource BoolToVis}}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Viewbox Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Top">
+                                            <Path Data="M12,3.5 L22,20.5 L2,20.5 Z M12,9.5 L12,14.5 M12,17.4 L12,17.5"
+                                                  Stroke="{StaticResource RoseTextBrush}"
+                                                  StrokeThickness="1.7"
+                                                  StrokeStartLineCap="Round"
+                                                  StrokeEndLineCap="Round"
+                                                  StrokeLineJoin="Round"
+                                                  Fill="Transparent" />
+                                        </Viewbox>
+                                        <StackPanel>
+                                            <TextBlock Text="Protected Windows System Process"
+                                                       FontSize="11.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource RoseTextBrush}" />
+                                            <TextBlock Text="Termination is disabled to prevent system instability (BSOD). Handle and service actions are blocked as well."
+                                                       Margin="0,3,0,0"
+                                                       FontSize="10.5"
+                                                       LineHeight="15"
+                                                       TextWrapping="Wrap"
+                                                       Foreground="#D79AA2" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <TextBlock Text="LOCK EVIDENCE"
+                                           Style="{StaticResource GroupHeading}"
+                                           Margin="4,14,4,7" />
+
+                                <Border Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="DETECTION METHOD" Style="{StaticResource EvidenceLabel}" />
+                                                <TextBlock Text="{Binding SelectedLock.MethodText}" Style="{StaticResource EvidenceValue}" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Margin="10,0,0,0">
+                                                <TextBlock Text="SESSION" Style="{StaticResource EvidenceLabel}" />
+                                                <TextBlock Text="{Binding SelectedLock.SessionText}" Style="{StaticResource EvidenceValue}" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,10,0,10" />
+
+                                        <TextBlock Text="WHY IT LOCKS" Style="{StaticResource EvidenceLabel}" />
+                                        <TextBlock Text="{Binding SelectedLock.LockReasonText}" Style="{StaticResource EvidenceValue}" Margin="0,0,0,10" />
+
+                                        <TextBlock Text="LOCKED RESOURCE" Style="{StaticResource EvidenceLabel}" />
+                                        <TextBlock Text="{Binding SelectedLock.LockedFilesSummary}" Style="{StaticResource EvidenceValue}" FontFamily="Cascadia Mono, Consolas" FontSize="10" Margin="0,0,0,10" />
+
+                                        <TextBlock Text="NT HANDLES" Style="{StaticResource EvidenceLabel}" />
+                                        <TextBlock Text="{Binding SelectedLock.HandleSummaryText}" Style="{StaticResource EvidenceValue}" FontFamily="Cascadia Mono, Consolas" FontSize="10" Margin="0,0,0,4" />
+
+                                        <ItemsControl ItemsSource="{Binding SelectedLock.HandleDetails}"
+                                                      Margin="0,4,0,0"
+                                                      Visibility="{Binding SelectedHasHandleEvidence, Converter={StaticResource BoolToVis}}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Background="#101318"
+                                                            BorderBrush="{StaticResource BorderBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="7"
+                                                            Padding="7,5"
+                                                            Margin="0,0,0,4">
+                                                        <TextBlock Text="{Binding}"
+                                                                   FontFamily="Cascadia Mono, Consolas"
+                                                                   FontSize="9"
+                                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                                   TextWrapping="Wrap" />
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,8,0,10" />
+
+                                        <TextBlock Text="WINDOW TITLE" Style="{StaticResource EvidenceLabel}" />
+                                        <TextBlock Text="{Binding SelectedLock.WindowTitleText}" Style="{StaticResource EvidenceValue}" />
+                                    </StackPanel>
+                                </Border>
+
+                                <StackPanel Visibility="{Binding SelectedHasServices, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="WINDOWS SERVICE ATTRIBUTION"
+                                               Style="{StaticResource GroupHeading}"
+                                               Margin="4,14,4,7" />
+                                    <Border Style="{StaticResource Card}">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding SelectedLock.ServiceSummaryText}"
+                                                       FontSize="11"
+                                                       LineHeight="16"
+                                                       TextWrapping="Wrap"
+                                                       Foreground="{StaticResource TextPrimaryBrush}" />
+                                            <TextBlock Text="{Binding SelectedLock.SingleStoppableService.ActionText}"
+                                                       Margin="0,6,0,0"
+                                                       FontSize="10"
+                                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+
+                                <TextBlock Text="ACTIONS"
+                                           Style="{StaticResource GroupHeading}"
+                                           Margin="4,14,4,7" />
+
+                                <StackPanel Visibility="{Binding HasSelectedLock, Converter={StaticResource BoolToVis}}">
+                                    <Button Style="{StaticResource PrimaryPill}"
+                                            Height="44"
+                                            Margin="0,0,0,8"
+                                            Visibility="{Binding SelectedCanCloseHandle, Converter={StaticResource BoolToVis}}"
+                                            Click="CloseHandle_Click">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Viewbox Width="14" Height="14" Margin="0,0,8,0">
+                                                <Path Data="M12,2 C8.7,2 6,4.7 6,8 L6,9 L4,9 C3.45,9 3,9.45 3,10 L3,20 C3,20.55 3.45,21 4,21 L20,21 C20.55,21 21,20.55 21,20 L21,10 C21,9.45 20.55,9 20,9 L18,9 L18,8 C18,4.7 15.3,2 12,2 Z M12,4 C14.2,4 16,5.8 16,8 L16,9 L8,9 L8,8 C8,5.8 9.8,4 12,4 Z"
+                                                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                            </Viewbox>
+                                            <TextBlock Text="Close Handle" />
+                                        </StackPanel>
+                                    </Button>
+
+                                    <Button Style="{StaticResource WarningButton}"
+                                            Height="44"
+                                            Margin="0,0,0,8"
+                                            Visibility="{Binding SelectedCanStopService, Converter={StaticResource BoolToVis}}"
+                                            Click="StopService_Click">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Viewbox Width="13" Height="13" Margin="0,0,8,0">
+                                                <Path Data="M5,5 H19 V19 H5 Z"
+                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                      StrokeThickness="1.8"
+                                                      Fill="Transparent" />
+                                            </Viewbox>
+                                            <TextBlock Text="Stop Service" />
+                                        </StackPanel>
+                                    </Button>
+
+                                    <Button Style="{StaticResource DangerButton}"
+                                            Height="44"
+                                            Margin="0,0,0,8"
+                                            Visibility="{Binding SelectedCanKill, Converter={StaticResource BoolToVis}}"
+                                            Click="KillProcess_Click">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Viewbox Width="13" Height="13" Margin="0,0,8,0">
+                                                <Path Data="M6,6 L18,18 M18,6 L6,18"
+                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                      StrokeThickness="1.8"
+                                                      StrokeStartLineCap="Round"
+                                                      StrokeEndLineCap="Round" />
+                                            </Viewbox>
+                                            <TextBlock Text="Kill Process" />
+                                        </StackPanel>
+                                    </Button>
+
+                                    <Button Style="{StaticResource GhostButton}"
+                                            Height="44"
+                                            Click="OpenLocation_Click">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Viewbox Width="13" Height="13" Margin="0,0,8,0">
+                                                <Path Data="M14,3 H21 V10 M21,3 L11,13 M18,14 V20 H4 V6 H10"
+                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                      StrokeThickness="1.6"
+                                                      StrokeStartLineCap="Round"
+                                                      StrokeEndLineCap="Round"
+                                                      StrokeLineJoin="Round"
+                                                      Fill="Transparent" />
+                                            </Viewbox>
+                                            <TextBlock Text="Open File Location" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
                             </StackPanel>
                         </ScrollViewer>
                     </Grid>
-                </Border>
 
-                <Border Grid.Row="1"
-                        Style="{StaticResource Card}"
-                        Margin="0,16,0,0">
-                    <StackPanel>
-                        <TextBlock Text="Diagnostics"
-                                   Style="{StaticResource SectionTitle}" />
+                    <!-- PAGE 4: SETTINGS -->
+                    <Grid x:Name="PageSettings" Visibility="Collapsed">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      Padding="16,4,10,18">
+                            <StackPanel>
+                                <TextBlock Text="WINDOWS INTEGRATION"
+                                           Style="{StaticResource GroupHeading}"
+                                           Margin="4,0,4,7" />
 
-                        <ScrollViewer MaxHeight="165"
-                                      Margin="0,8,0,0"
-                                      VerticalScrollBarVisibility="Auto">
-                            <TextBlock x:Name="DiagnosticsText"
-                                       Text="No scan performed yet."
-                                       FontSize="11"
-                                       LineHeight="17"
-                                       TextWrapping="Wrap"
-                                       Foreground="{StaticResource MutedBrush}" />
+                                <Border Style="{StaticResource Card}" Padding="0">
+                                    <StackPanel>
+                                        <Grid Margin="14,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="Explorer Context Menu" Style="{StaticResource SettingsTitle}" />
+                                                <TextBlock Text="Adds “Check Locks with WhyCantIDelete” to file and folder right-click menus."
+                                                           Style="{StaticResource SettingsSubtitle}" />
+                                            </StackPanel>
+                                            <CheckBox x:Name="ContextMenuToggle"
+                                                      Grid.Column="1"
+                                                      Style="{StaticResource ToggleSwitch}"
+                                                      Margin="10,0,0,0"
+                                                      VerticalAlignment="Center"
+                                                      IsChecked="{Binding ContextMenuEnabled, Mode=OneWay}"
+                                                      Checked="ContextMenuToggle_Changed"
+                                                      Unchecked="ContextMenuToggle_Changed" />
+                                        </Grid>
+
+                                        <Border Style="{StaticResource Hairline}" />
+
+                                        <Grid Margin="14,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="Administrator / SeDebugPrivilege" Style="{StaticResource SettingsTitle}" />
+                                                <TextBlock Text="{Binding PrivilegeDetailText}" Style="{StaticResource SettingsSubtitle}" />
+                                                <TextBlock Text="{Binding PrivilegeText}"
+                                                           Margin="0,4,0,0"
+                                                           FontSize="9.5"
+                                                           FontFamily="Cascadia Mono, Consolas"
+                                                           Foreground="{StaticResource AccentEmeraldBrush}" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,0,0">
+                                                <Button Content="Elevate"
+                                                        Style="{StaticResource WarningButton}"
+                                                        Height="30"
+                                                        MinHeight="0"
+                                                        Padding="10,0"
+                                                        FontSize="10.5"
+                                                        Visibility="{Binding IsNotAdmin, Converter={StaticResource BoolToVis}}"
+                                                        Click="Elevate_Click" />
+                                                <Border Padding="8,4"
+                                                        CornerRadius="7"
+                                                        Background="#0F2A22"
+                                                        BorderBrush="#1F5A47"
+                                                        BorderThickness="1"
+                                                        Visibility="{Binding IsAdmin, Converter={StaticResource BoolToVis}}">
+                                                    <TextBlock Text="ELEVATED"
+                                                               FontSize="8.5"
+                                                               FontWeight="Bold"
+                                                               Foreground="{StaticResource EmeraldTextBrush}" />
+                                                </Border>
+                                            </StackPanel>
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+
+                                <TextBlock Text="BEHAVIOR &amp; SAFETY"
+                                           Style="{StaticResource GroupHeading}"
+                                           Margin="4,16,4,7" />
+
+                                <Border Style="{StaticResource Card}" Padding="0">
+                                    <StackPanel>
+                                        <Grid Margin="14,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="Send Deleted Files to Recycle Bin" Style="{StaticResource SettingsTitle}" />
+                                                <TextBlock Text="When off, deletions are permanent and cannot be undone."
+                                                           Style="{StaticResource SettingsSubtitle}" />
+                                            </StackPanel>
+                                            <CheckBox Grid.Column="1"
+                                                      Style="{StaticResource ToggleSwitch}"
+                                                      Margin="10,0,0,0"
+                                                      VerticalAlignment="Center"
+                                                      IsChecked="{Binding SendToRecycleBin, Mode=TwoWay}" />
+                                        </Grid>
+
+                                        <Border Style="{StaticResource Hairline}" />
+
+                                        <Grid Margin="14,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="Confirm Before Killing Processes" Style="{StaticResource SettingsTitle}" />
+                                                <TextBlock Text="Shows a confirmation dialog before terminating a lock owner."
+                                                           Style="{StaticResource SettingsSubtitle}" />
+                                            </StackPanel>
+                                            <CheckBox Grid.Column="1"
+                                                      Style="{StaticResource ToggleSwitch}"
+                                                      Margin="10,0,0,0"
+                                                      VerticalAlignment="Center"
+                                                      IsChecked="{Binding ConfirmBeforeKill, Mode=TwoWay}" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+
+                                <TextBlock Text="UPDATES &amp; ABOUT"
+                                           Style="{StaticResource GroupHeading}"
+                                           Margin="4,16,4,7" />
+
+                                <Border Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <Border Width="36"
+                                                    Height="36"
+                                                    CornerRadius="11"
+                                                    Background="#16233A"
+                                                    BorderBrush="#2A4A78"
+                                                    BorderThickness="1">
+                                                <Viewbox Width="18" Height="18">
+                                                    <Path Data="M12,2 L20,5 V11 C20,16 16.4,20.3 12,22 C7.6,20.3 4,16 4,11 V5 Z"
+                                                          Fill="{StaticResource AccentBlueBrush}" />
+                                                </Viewbox>
+                                            </Border>
+
+                                            <StackPanel Grid.Column="1" Margin="10,0,6,0" VerticalAlignment="Center">
+                                                <TextBlock Text="WhyCan'tIDelete" Style="{StaticResource SettingsTitle}" />
+                                                <TextBlock Text="File unlocker, process inspector and safe remover"
+                                                           Style="{StaticResource SettingsSubtitle}" />
+                                            </StackPanel>
+
+                                            <Border Grid.Column="2"
+                                                    Padding="8,4"
+                                                    CornerRadius="7"
+                                                    Background="#101318"
+                                                    BorderBrush="{StaticResource BorderBrush}"
+                                                    BorderThickness="1"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding CurrentVersionText}"
+                                                           FontSize="9"
+                                                           FontWeight="Bold"
+                                                           FontFamily="Cascadia Mono, Consolas"
+                                                           Foreground="{StaticResource TextSecondaryBrush}" />
+                                            </Border>
+                                        </Grid>
+
+                                        <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,12,0,12" />
+
+                                        <Button Style="{StaticResource GhostButton}"
+                                                Height="38"
+                                                IsEnabled="{Binding IsUpdateIdle}"
+                                                Click="CheckUpdates_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Viewbox Width="13" Height="13" Margin="0,0,8,0">
+                                                    <Path Data="M17.65,6.35 C16.2,4.9 14.21,4 12,4 C7.58,4 4,7.58 4,12 C4,16.42 7.58,20 12,20 C15.73,20 18.84,17.45 19.73,14 L17.65,14 C16.83,16.33 14.61,18 12,18 C8.69,18 6,15.31 6,12 C6,8.69 8.69,6 12,6 C13.66,6 15.14,6.69 16.22,7.78 L13,11 L20,11 L20,4 Z"
+                                                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                                </Viewbox>
+                                                <TextBlock Text="Check for Updates" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <TextBlock Text="{Binding UpdateStatusText}"
+                                                   Margin="2,8,2,0"
+                                                   FontSize="10.5"
+                                                   LineHeight="15"
+                                                   TextWrapping="Wrap"
+                                                   Foreground="{StaticResource TextSecondaryBrush}" />
+
+                                        <Button Content="Open release page"
+                                                Style="{StaticResource LinkButton}"
+                                                HorizontalAlignment="Left"
+                                                Margin="0,6,0,0"
+                                                Visibility="{Binding HasReleaseLink, Converter={StaticResource BoolToVis}}"
+                                                Click="OpenRelease_Click" />
+                                    </StackPanel>
+                                </Border>
+
+                                <TextBlock Text="WhyCan'tIDelete v0.0.2 · SeDebugPrivilege engine · Restart Manager + NT handles"
+                                           Margin="4,18,4,0"
+                                           FontSize="9"
+                                           TextWrapping="Wrap"
+                                           Foreground="{StaticResource TextMutedBrush}" />
+                            </StackPanel>
                         </ScrollViewer>
+                    </Grid>
+
+                    <!-- Drag and drop overlay -->
+                    <Border x:Name="DropOverlay"
+                            Margin="12"
+                            CornerRadius="16"
+                            Background="#D2101824"
+                            BorderBrush="{StaticResource AccentBlueBrush}"
+                            BorderThickness="2"
+                            Visibility="Collapsed"
+                            IsHitTestVisible="False"
+                            Panel.ZIndex="40">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Viewbox Width="36" Height="36">
+                                <Path Data="M3,6 H10 L12,8 H21 V20 H3 Z"
+                                      Stroke="{StaticResource AccentBlueBrush}"
+                                      StrokeThickness="1.6"
+                                      StrokeLineJoin="Round"
+                                      Fill="Transparent" />
+                            </Viewbox>
+                            <TextBlock Text="Drop to inspect locks"
+                                       Margin="0,10,0,0"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       HorizontalAlignment="Center" />
+                            <TextBlock Text="File or folder"
+                                       Margin="0,3,0,0"
+                                       FontSize="10"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- Toast -->
+                <Border x:Name="ToastHost"
+                        Grid.RowSpan="2"
+                        VerticalAlignment="Bottom"
+                        HorizontalAlignment="Center"
+                        Margin="22,0,22,20"
+                        Padding="12,9"
+                        CornerRadius="12"
+                        Background="#F21C2028"
+                        BorderBrush="{StaticResource BorderStrongBrush}"
+                        BorderThickness="1"
+                        Opacity="0"
+                        Visibility="Collapsed"
+                        IsHitTestVisible="False"
+                        Panel.ZIndex="50">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse x:Name="ToastDot"
+                                 Width="7"
+                                 Height="7"
+                                 Margin="0,0,8,0"
+                                 VerticalAlignment="Center"
+                                 Fill="{StaticResource AccentBlueBrush}" />
+                        <TextBlock x:Name="ToastText"
+                                   MaxWidth="280"
+                                   FontSize="10.5"
+                                   LineHeight="15"
+                                   TextWrapping="Wrap"
+                                   Foreground="{StaticResource TextPrimaryBrush}" />
                     </StackPanel>
                 </Border>
             </Grid>
-        </Grid>
-
-        <!-- ============================================================ STATUS -->
-        <Border Grid.Row="3"
-                Margin="0,16,0,0"
-                Background="{StaticResource BgDeepBrush}"
-                BorderBrush="{StaticResource BorderBrush}"
-                BorderThickness="1"
-                CornerRadius="8"
-                Padding="12,8">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <Ellipse x:Name="StatusDot"
-                         Width="8"
-                         Height="8"
-                         Fill="{StaticResource AccentBrush}"
-                         VerticalAlignment="Center"
-                         Margin="0,0,8,0" />
-
-                <TextBlock x:Name="StatusText"
-                           Grid.Column="1"
-                           Text="Ready. Choose a file or folder to inspect."
-                           VerticalAlignment="Center"
-                           TextTrimming="CharacterEllipsis" />
-
-                <TextBlock x:Name="StatsText"
-                           Grid.Column="2"
-                           Margin="12,0,12,0"
-                           VerticalAlignment="Center"
-                           Style="{StaticResource Caption}"
-                           Text="" />
-
-                <ProgressBar x:Name="BusyBar"
-                             Grid.Column="3"
-                             Width="110"
-                             IsIndeterminate="True"
-                             Visibility="Collapsed"
-                             VerticalAlignment="Center" />
-            </Grid>
-        </Border>
-
-        <!-- ============================================================ DROP OVERLAY -->
-        <Border x:Name="DropOverlay"
-                Grid.RowSpan="4"
-                Margin="-8"
-                Background="#E60C1A2B"
-                BorderBrush="{StaticResource AccentBrush}"
-                BorderThickness="2"
-                CornerRadius="14"
-                Visibility="Collapsed"
-                IsHitTestVisible="False">
-            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                <TextBlock Text="Drop to inspect"
-                           FontSize="28"
-                           FontWeight="SemiBold"
-                           HorizontalAlignment="Center" />
-                <TextBlock Text="Release the file or folder to start a lock scan"
-                           FontSize="13"
-                           Foreground="{StaticResource MutedBrush}"
-                           HorizontalAlignment="Center"
-                           Margin="0,8,0,0" />
-            </StackPanel>
         </Border>
     </Grid>
 </Window>

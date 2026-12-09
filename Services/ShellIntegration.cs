@@ -9,7 +9,7 @@ namespace WhyCantIDelete.Services;
 public static class ShellIntegration
 {
     private const string MenuKeyName = "WhyCantIDelete";
-    private const string MenuLabel = "Unlock with WhyCan'tIDelete";
+    private const string MenuLabel = "Check Locks with WhyCantIDelete";
     private const string FileMenuPath = @"Software\Classes\*\shell\" + MenuKeyName;
     private const string DirectoryMenuPath = @"Software\Classes\Directory\shell\" + MenuKeyName;
     private const string BackgroundMenuPath = @"Software\Classes\Directory\Background\shell\" + MenuKeyName;

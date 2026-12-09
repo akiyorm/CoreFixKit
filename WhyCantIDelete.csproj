@@ -12,7 +12,7 @@
     <AssemblyName>WhyCantIDelete</AssemblyName>
     <RootNamespace>WhyCantIDelete</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.0.0</Version>
+    <Version>0.0.2</Version>
     <Product>WhyCan'tIDelete</Product>
     <AssemblyTitle>WhyCan'tIDelete</AssemblyTitle>
     <Description>File Unlocker, Process Inspector and Safe Remover for Windows</Description>

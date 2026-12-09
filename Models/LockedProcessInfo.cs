@@ -43,6 +43,9 @@ public sealed class LockedProcessInfo
     /// <summary>UTC start time captured during the scan, used to detect PID reuse before closing handles.</summary>
     public DateTime? StartTimeUtc { get; set; }
 
+    /// <summary>Terminal Services session that hosts this process, or -1 when unknown.</summary>
+    public int SessionId { get; set; } = -1;
+
     public RiskLevel Risk { get; set; } = RiskLevel.UserProcess;
 
     public bool RestartManagerDetected { get; set; }
@@ -76,7 +79,77 @@ public sealed class LockedProcessInfo
     /// <summary>Source handle values captured by the NT kernel scanner. Used for targeted handle closing.</summary>
     public List<IntPtr> SourceHandles { get; } = new();
 
+    /// <summary>Human-readable handle evidence: handle value plus the granted access mask.</summary>
+    public List<string> HandleDetails { get; } = new();
+
     public bool HasFileHandleLock => RestartManagerDetected || NtHandleDetected;
+
+    public bool HasServices => Services.Count > 0;
+
+    /// <summary>True when the anti-BSOD guard blocks destructive actions for this process.</summary>
+    public bool IsProtected => IsCritical || IsCriticalSystemProcess;
+
+    public bool CanCloseHandle => IsRunning && !IsProtected && SourceHandles.Count > 0;
+
+    public bool CanKill => IsRunning && !IsProtected && ProcessId != Environment.ProcessId;
+
+    public bool CanStopService => IsRunning && !IsCriticalSystemProcess && HasSingleStoppableService;
+
+    public bool HasHandleEvidence => HandleDetails.Count > 0;
+
+    public string PidText => $"PID {ProcessId}";
+
+    public string SessionPidText => SessionId >= 0
+        ? $"PID {ProcessId} · Session {SessionId}"
+        : $"PID {ProcessId}";
+
+    public string SessionText => SessionId >= 0 ? $"Session {SessionId}" : "Session unknown";
+
+    public string ServiceBadgeText
+    {
+        get
+        {
+            if (Services.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            string first = Services[0].Name;
+            return Services.Count == 1
+                ? $"SERVICE: {first}"
+                : $"SERVICE: {first} +{Services.Count - 1}";
+        }
+    }
+
+    /// <summary>Short explanation of why this process belongs in the lock result list.</summary>
+    public string LockReasonText
+    {
+        get
+        {
+            var reasons = new List<string>(3);
+
+            if (HasFileHandleLock)
+            {
+                reasons.Add("Open file handle on the target");
+            }
+
+            if (LoadedModuleDetected)
+            {
+                reasons.Add("Loaded as a DLL/EXE module inside the process");
+            }
+
+            if (CwdDetected)
+            {
+                reasons.Add("Process Current Working Directory");
+            }
+
+            return reasons.Count == 0 ? "Reported by the direct sharing probe" : string.Join(" · ", reasons);
+        }
+    }
+
+    public string HandleSummaryText => SourceHandles.Count == 0
+        ? "No NT file handle captured"
+        : string.Join(", ", SourceHandles.Select(handle => $"0x{handle.ToInt64():X}"));
 
     public IReadOnlyList<string> LockTypes
     {

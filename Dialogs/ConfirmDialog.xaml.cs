@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Input;
 
 namespace WhyCantIDelete.Dialogs;
 
@@ -22,6 +23,23 @@ public partial class ConfirmDialog : Window
         if (danger)
         {
             PrimaryButton.Style = (Style)Application.Current.Resources["DangerButton"];
+        }
+    }
+
+    private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left)
+        {
+            return;
+        }
+
+        try
+        {
+            DragMove();
+        }
+        catch (InvalidOperationException)
+        {
+            // The window was released between the mouse event and DragMove.
         }
     }
 

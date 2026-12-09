@@ -305,6 +305,15 @@ internal static class ProcessInspector
                 info.StartTimeUtc = null;
             }
 
+            try
+            {
+                info.SessionId = process.SessionId;
+            }
+            catch
+            {
+                info.SessionId = -1;
+            }
+
             if (string.IsNullOrWhiteSpace(info.ExecutablePath))
             {
                 info.ExecutablePath = GetExecutablePath(info.ProcessId);

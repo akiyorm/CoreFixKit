@@ -1,0 +1,425 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.CompilerServices;
+using WhyCantIDelete.Models;
+using WhyCantIDelete.Services;
+
+namespace WhyCantIDelete.ViewModels;
+
+/// <summary>The four focused pages of the compact shell.</summary>
+public enum AppPage
+{
+    Home = 0,
+    Results = 1,
+    Inspector = 2,
+    Settings = 3
+}
+
+/// <summary>Visual state of the Page 1 orb.</summary>
+public enum OrbVisualState
+{
+    Idle,
+    Scanning,
+    Locked,
+    Unlocked,
+    Warning
+}
+
+/// <summary>
+/// Page state and presentation data for the compact WHY-CANT-I-DELETE shell.
+/// All Windows actions stay in the window/services; this object only describes state.
+/// </summary>
+public sealed class MainViewModel : INotifyPropertyChanged
+{
+    private readonly AppSettings _settings;
+
+    private AppPage _currentPage = AppPage.Home;
+    private OrbVisualState _orbState = OrbVisualState.Idle;
+    private string _orbTitle = "Drop a file or folder here";
+    private string _orbSubtitle = "or choose a target below to inspect locks";
+
+    private string _targetPath = string.Empty;
+    private string _targetName = string.Empty;
+    private bool _targetIsDirectory;
+
+    private bool _isBusy;
+    private bool _isScanning;
+    private bool _isUpdateBusy;
+    private string _statusText = "Ready. Choose a file or folder to inspect.";
+    private string _scanMetaText = string.Empty;
+    private ScanResult? _lastResult;
+
+    private LockedProcessInfo? _selectedLock;
+
+    private bool _isAdmin;
+    private string _privilegeText = "Standard User";
+    private string _privilegeDetailText = "Restart to inspect protected processes and services.";
+    private bool _contextMenuEnabled;
+
+    private string _updateStatusText = "Not checked yet.";
+    private string? _releaseUrl;
+
+    public MainViewModel(AppSettings settings)
+    {
+        _settings = settings;
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public AppSettings Settings => _settings;
+
+    public ObservableCollection<LockedProcessInfo> Locks { get; } = new();
+
+    // ------------------------------------------------------------------ navigation
+
+    public AppPage CurrentPage
+    {
+        get => _currentPage;
+        set
+        {
+            if (!SetProperty(ref _currentPage, value))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(IsHomePage));
+            OnPropertyChanged(nameof(IsResultsPage));
+            OnPropertyChanged(nameof(IsInspectorPage));
+            OnPropertyChanged(nameof(IsSettingsPage));
+            OnPropertyChanged(nameof(IsSubPage));
+            OnPropertyChanged(nameof(PageTitle));
+        }
+    }
+
+    public bool IsHomePage => _currentPage == AppPage.Home;
+
+    public bool IsResultsPage => _currentPage == AppPage.Results;
+
+    public bool IsInspectorPage => _currentPage == AppPage.Inspector;
+
+    public bool IsSettingsPage => _currentPage == AppPage.Settings;
+
+    public bool IsSubPage => _currentPage != AppPage.Home;
+
+    public string PageTitle => _currentPage switch
+    {
+        AppPage.Results => "Lock Results",
+        AppPage.Inspector => "Inspector",
+        AppPage.Settings => "Settings",
+        _ => "WhyCan'tIDelete"
+    };
+
+    // ------------------------------------------------------------------ orb
+
+    public OrbVisualState OrbState
+    {
+        get => _orbState;
+        set => SetProperty(ref _orbState, value);
+    }
+
+    public string OrbTitle
+    {
+        get => _orbTitle;
+        set => SetProperty(ref _orbTitle, value);
+    }
+
+    public string OrbSubtitle
+    {
+        get => _orbSubtitle;
+        set => SetProperty(ref _orbSubtitle, value);
+    }
+
+    // ------------------------------------------------------------------ target
+
+    public string TargetPath => _targetPath;
+
+    public string TargetName => _targetName;
+
+    public bool TargetIsDirectory => _targetIsDirectory;
+
+    public bool HasTarget => !string.IsNullOrWhiteSpace(_targetPath);
+
+    public string TargetKindLabel => _targetIsDirectory ? "Folder" : "File";
+
+    public void SetTarget(string path)
+    {
+        _targetPath = path ?? string.Empty;
+
+        string trimmed = _targetPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string name = Path.GetFileName(trimmed);
+
+        _targetName = string.IsNullOrWhiteSpace(name) ? _targetPath : name;
+        _targetIsDirectory = Directory.Exists(_targetPath);
+
+        OnPropertyChanged(nameof(TargetPath));
+        OnPropertyChanged(nameof(TargetName));
+        OnPropertyChanged(nameof(TargetIsDirectory));
+        OnPropertyChanged(nameof(HasTarget));
+        OnPropertyChanged(nameof(TargetKindLabel));
+    }
+
+    public void ClearTarget()
+    {
+        _targetPath = string.Empty;
+        _targetName = string.Empty;
+        _targetIsDirectory = false;
+
+        OnPropertyChanged(nameof(TargetPath));
+        OnPropertyChanged(nameof(TargetName));
+        OnPropertyChanged(nameof(TargetIsDirectory));
+        OnPropertyChanged(nameof(HasTarget));
+        OnPropertyChanged(nameof(TargetKindLabel));
+    }
+
+    // ------------------------------------------------------------------ scanning / status
+
+    public bool IsBusy
+    {
+        get => _isBusy;
+        set
+        {
+            if (!SetProperty(ref _isBusy, value))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(IsIdle));
+        }
+    }
+
+    public bool IsIdle => !_isBusy;
+
+    public bool IsScanning
+    {
+        get => _isScanning;
+        set => SetProperty(ref _isScanning, value);
+    }
+
+    public string StatusText
+    {
+        get => _statusText;
+        set => SetProperty(ref _statusText, value);
+    }
+
+    public string ScanMetaText
+    {
+        get => _scanMetaText;
+        set => SetProperty(ref _scanMetaText, value);
+    }
+
+    public ScanResult? LastResult
+    {
+        get => _lastResult;
+        set
+        {
+            if (!SetProperty(ref _lastResult, value))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(HasScan));
+        }
+    }
+
+    public bool HasScan => _lastResult is not null;
+
+    // ------------------------------------------------------------------ locks
+
+    public bool HasLocks => Locks.Count > 0;
+
+    public string LockCountText => Locks.Count == 1 ? "1 Lock" : $"{Locks.Count} Locks";
+
+    public void SetLocks(IEnumerable<LockedProcessInfo> locks)
+    {
+        Locks.Clear();
+
+        foreach (LockedProcessInfo info in locks)
+        {
+            Locks.Add(info);
+        }
+
+        OnPropertyChanged(nameof(HasLocks));
+        OnPropertyChanged(nameof(LockCountText));
+    }
+
+    public void ClearLocks() => SetLocks(Array.Empty<LockedProcessInfo>());
+
+    public LockedProcessInfo? SelectedLock
+    {
+        get => _selectedLock;
+        set
+        {
+            if (!SetProperty(ref _selectedLock, value))
+            {
+                return;
+            }
+
+            RaiseSelectionState();
+        }
+    }
+
+    public bool HasSelectedLock => _selectedLock is not null;
+
+    public bool SelectedIsProtected => _selectedLock?.IsProtected == true;
+
+    public bool SelectedCanCloseHandle => _selectedLock?.CanCloseHandle == true;
+
+    public bool SelectedCanKill => _selectedLock?.CanKill == true;
+
+    public bool SelectedCanStopService => _selectedLock?.CanStopService == true;
+
+    public bool SelectedHasServices => _selectedLock?.HasServices == true;
+
+    public bool SelectedHasHandleEvidence => _selectedLock?.HasHandleEvidence == true;
+
+    public string SelectedServiceLabel => _selectedLock?.ServiceSummaryText ?? string.Empty;
+
+    private void RaiseSelectionState()
+    {
+        OnPropertyChanged(nameof(HasSelectedLock));
+        OnPropertyChanged(nameof(SelectedIsProtected));
+        OnPropertyChanged(nameof(SelectedCanCloseHandle));
+        OnPropertyChanged(nameof(SelectedCanKill));
+        OnPropertyChanged(nameof(SelectedCanStopService));
+        OnPropertyChanged(nameof(SelectedHasServices));
+        OnPropertyChanged(nameof(SelectedHasHandleEvidence));
+        OnPropertyChanged(nameof(SelectedServiceLabel));
+    }
+
+    // ------------------------------------------------------------------ elevation
+
+    public bool IsAdmin
+    {
+        get => _isAdmin;
+        set
+        {
+            if (!SetProperty(ref _isAdmin, value))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(IsNotAdmin));
+            OnPropertyChanged(nameof(AdminPillText));
+        }
+    }
+
+    public bool IsNotAdmin => !_isAdmin;
+
+    public string AdminPillText => _isAdmin ? "ADMIN" : "USER";
+
+    public string PrivilegeText
+    {
+        get => _privilegeText;
+        set => SetProperty(ref _privilegeText, value);
+    }
+
+    public string PrivilegeDetailText
+    {
+        get => _privilegeDetailText;
+        set => SetProperty(ref _privilegeDetailText, value);
+    }
+
+    // ------------------------------------------------------------------ settings proxies
+
+    public bool ContextMenuEnabled
+    {
+        get => _contextMenuEnabled;
+        set => SetProperty(ref _contextMenuEnabled, value);
+    }
+
+    public bool SendToRecycleBin
+    {
+        get => _settings.SendToRecycleBin;
+        set
+        {
+            if (_settings.SendToRecycleBin == value)
+            {
+                return;
+            }
+
+            _settings.SendToRecycleBin = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool ConfirmBeforeKill
+    {
+        get => _settings.ConfirmBeforeKill;
+        set
+        {
+            if (_settings.ConfirmBeforeKill == value)
+            {
+                return;
+            }
+
+            _settings.ConfirmBeforeKill = value;
+            OnPropertyChanged();
+        }
+    }
+
+    // ------------------------------------------------------------------ updates
+
+    public bool IsUpdateBusy
+    {
+        get => _isUpdateBusy;
+        set
+        {
+            if (!SetProperty(ref _isUpdateBusy, value))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(IsUpdateIdle));
+        }
+    }
+
+    public bool IsUpdateIdle => !_isUpdateBusy;
+
+    public string UpdateStatusText
+    {
+        get => _updateStatusText;
+        set => SetProperty(ref _updateStatusText, value);
+    }
+
+    public string? ReleaseUrl
+    {
+        get => _releaseUrl;
+        set
+        {
+            if (!SetProperty(ref _releaseUrl, value))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(HasReleaseLink));
+        }
+    }
+
+    public bool HasReleaseLink => !string.IsNullOrWhiteSpace(_releaseUrl);
+
+    public string CurrentVersionText => $"v{UpdateService.CurrentVersion}";
+
+    public void ApplyUpdateResult(UpdateCheckResult result)
+    {
+        UpdateStatusText = result.Summary;
+        ReleaseUrl = result.ReleaseUrl;
+    }
+
+    // ------------------------------------------------------------------ plumbing
+
+    private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+        {
+            return false;
+        }
+
+        field = value;
+        OnPropertyChanged(name);
+        return true;
+    }
+
+    private void OnPropertyChanged([CallerMemberName] string? name = null)
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}

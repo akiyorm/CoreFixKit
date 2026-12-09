@@ -603,6 +603,8 @@ public sealed class FileLockDetector
                     info.NtHandleDetected = true;
                     info.LockedFiles.Add(normalized);
                     info.SourceHandles.Add(entry.HandleValue);
+                    info.HandleDetails.Add(
+                        $"0x{entry.HandleValue.ToInt64():X} · access 0x{entry.GrantedAccess:X8} · {normalized}");
                 }
                 finally
                 {
