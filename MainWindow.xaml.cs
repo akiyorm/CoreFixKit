@@ -63,6 +63,8 @@ public partial class MainWindow : Window
     private NativeMethods.LowLevelMouseProc? _mouseHookCallback;
     private IntPtr _mouseHookHandle;
     private int _globalLeftButtonDown;
+    private NativeMethods.POINT _leftDownPoint;
+    private int _hasLeftDownPoint;
 
     public MainWindow()
     {
@@ -170,11 +172,18 @@ public partial class MainWindow : Window
             int message = unchecked((int)wParam.ToInt64());
             if (message == NativeMethods.WM_LBUTTONDOWN)
             {
+                // Remember where the press started. A press outside this window
+                // that is followed by a hover here is an external file drag; a
+                // press inside the window is a normal click and must not raise
+                // the drop overlay.
+                _leftDownPoint = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam).pt;
+                Volatile.Write(ref _hasLeftDownPoint, 1);
                 Volatile.Write(ref _globalLeftButtonDown, 1);
             }
             else if (message == NativeMethods.WM_LBUTTONUP)
             {
                 Volatile.Write(ref _globalLeftButtonDown, 0);
+                Volatile.Write(ref _hasLeftDownPoint, 0);
             }
         }
 
@@ -563,7 +572,10 @@ public partial class MainWindow : Window
     {
         if (ProcessInspector.IsAdministrator && IsDropEnabledPage() && WindowState != WindowState.Minimized)
         {
-            _adminDragTimer.Start();
+            if (!_adminDragTimer.IsEnabled)
+            {
+                _adminDragTimer.Start();
+            }
         }
         else
         {
@@ -715,22 +727,65 @@ public partial class MainWindow : Window
 
     private void AdminDragTimer_Tick(object? sender, EventArgs e)
     {
-        IntPtr hwnd = new WindowInteropHelper(this).Handle;
-        if (!ProcessInspector.IsAdministrator || !IsDropEnabledPage() || WindowState == WindowState.Minimized ||
-            Volatile.Read(ref _globalLeftButtonDown) == 0 ||
-            !NativeMethods.GetCursorPos(out NativeMethods.POINT point) ||
-            !NativeMethods.GetWindowRect(hwnd, out NativeMethods.RECT rect) ||
-            point.X < rect.Left || point.X >= rect.Right || point.Y < rect.Top || point.Y >= rect.Bottom)
+        if (!ProcessInspector.IsAdministrator || !IsDropEnabledPage() || WindowState == WindowState.Minimized)
         {
-            _adminDropCompleted = false;
             ResetDragOverlay();
-            _adminDragTimer.Stop();
             return;
         }
 
         if (_adminDropCompleted)
         {
             DropOverlay.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        bool leftDown = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) != 0;
+
+        if (!leftDown)
+        {
+            _adminDropCompleted = false;
+            ResetDragOverlay();
+            return;
+        }
+
+        IntPtr hwnd = new WindowInteropHelper(this).Handle;
+
+        if (!NativeMethods.GetCursorPos(out NativeMethods.POINT point) ||
+            !NativeMethods.GetWindowRect(hwnd, out NativeMethods.RECT rect))
+        {
+            ResetDragOverlay();
+            return;
+        }
+
+        // The press must have started outside this window. Otherwise it is a
+        // normal click or an in-app drag and the overlay has to stay hidden.
+        if (Volatile.Read(ref _hasLeftDownPoint) != 0)
+        {
+            NativeMethods.POINT down = _leftDownPoint;
+            bool pressedInside = down.X >= rect.Left && down.X < rect.Right &&
+                                 down.Y >= rect.Top && down.Y < rect.Bottom;
+
+            if (pressedInside)
+            {
+                ResetDragOverlay();
+                return;
+            }
+        }
+        else if (NativeMethods.GetForegroundWindow() == hwnd)
+        {
+            // The hook did not see the press; an active window means the press
+            // happened inside the app, so this is not an external file drag.
+            ResetDragOverlay();
+            return;
+        }
+
+        // Only cover the page area; the title bar and dock keep their normal look.
+        Point pageTopLeft = PageHost.PointToScreen(new Point(0, 0));
+
+        if (point.X < pageTopLeft.X || point.X >= pageTopLeft.X + PageHost.ActualWidth ||
+            point.Y < pageTopLeft.Y || point.Y >= pageTopLeft.Y + PageHost.ActualHeight)
+        {
+            ResetDragOverlay();
             return;
         }
 
@@ -786,6 +841,16 @@ public partial class MainWindow : Window
     private void Window_MouseLeave(object sender, MouseEventArgs e) => ResetDragOverlay();
 
     private void Window_Deactivated(object? sender, EventArgs e) => ResetDragOverlay();
+
+    private void Window_StateChanged(object? sender, EventArgs e)
+    {
+        UpdateAdminDragTimer();
+
+        if (WindowState == WindowState.Minimized)
+        {
+            ResetDragOverlay();
+        }
+    }
 
     private void ResetDragOverlay()
     {

@@ -25,6 +25,7 @@
         PreviewDrop="Window_Drop"
         MouseLeave="Window_MouseLeave"
         Deactivated="Window_Deactivated"
+        StateChanged="Window_StateChanged"
         PreviewKeyDown="Window_PreviewKeyDown">
 
     <Window.Resources>
