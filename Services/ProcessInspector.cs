@@ -360,8 +360,14 @@ internal static class ProcessInspector
             processName,
             info.ExecutablePath);
 
-        info.IsCriticalSystemProcess = guardrailCritical;
-        info.IsCritical = guardrailCritical || extendedProtection;
+        bool isKernelAntiCheat = CriticalProcessGuard.IsKernelAntiCheatProcess(processName, info.ExecutablePath);
+        bool isOsCritical = CriticalProcessGuard.IsCriticalWindowsOsProcess(info.ProcessId, processName, info.ExecutablePath)
+                            || (!isKernelAntiCheat && guardrailCritical);
+
+        info.IsKernelAntiCheatProtected = isKernelAntiCheat;
+        info.IsCriticalSystemProcess = isOsCritical || guardrailCritical && !isKernelAntiCheat;
+        info.IsCritical = guardrailCritical || extendedProtection || isKernelAntiCheat;
+        info.ProtectionLabel = CriticalProcessGuard.GetProtectionLabel(info.ProcessId, processName, info.ExecutablePath);
         info.Risk = ClassifyRisk(processName, info.IsElevated, info.IsCritical);
 
         if (info.Icon is null && !string.IsNullOrWhiteSpace(info.ExecutablePath))

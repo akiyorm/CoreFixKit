@@ -1,16 +1,50 @@
-using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using WhyCantIDelete.Interop;
 
 namespace WhyCantIDelete.Services;
 
 /// <summary>
-/// Multi-layered anti-BSOD guardrail. Windows bugchecks immediately with
-/// CRITICAL_PROCESS_DIED (0xEF) when a break-on-termination process exits, so these
-/// processes must never be killed or have their handles closed by the UI or backend.
+/// Zero-touch protection classification for DeleteFix. Critical Windows OS processes and
+/// kernel/anti-cheat processes must never be suspended or terminated.
 /// </summary>
 public static class CriticalProcessGuard
 {
+    public const string CriticalWindowsOsLabel = "Protected Windows System Component (Cannot Terminate)";
+    public const string KernelAntiCheatLabel = "Kernel / Anti-Cheat Protected (Cannot Terminate)";
+
+    private static readonly HashSet<string> CriticalWindowsOsImages = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "smss.exe",
+        "csrss.exe",
+        "wininit.exe",
+        "winlogon.exe",
+        "services.exe",
+        "lsass.exe",
+        "dwm.exe",
+        "svchost.exe",
+        "sihost.exe",
+        "runtimebroker.exe",
+        "fontdrvhost.exe",
+        "audiodg.exe",
+        "ctfmon.exe"
+    };
+
+    private static readonly HashSet<string> KernelAntiCheatImages = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "vgc.exe",
+        "vgtray.exe",
+        "easyanticheat.exe",
+        "easyanticheat_eos.exe",
+        "beservice.exe",
+        "bedaisy.sys",
+        "faceitservice.exe",
+        "faceitclient.exe",
+        "xhunter1.sys",
+        "mhyprot2.sys",
+        "hoyokprotect.sys"
+    };
+
     private static readonly HashSet<string> MandatoryCriticalImages =
         new(StringComparer.OrdinalIgnoreCase)
         {
@@ -23,9 +57,15 @@ public static class CriticalProcessGuard
             "fontdrvhost.exe"
         };
 
+    /// <summary>True for PID 0/4, full critical OS list, or break-on-termination protected processes.</summary>
     public static bool IsCriticalProcess(int processId, string? processName = null, string? imagePath = null)
     {
-        if (processId <= 0 || processId == 4)
+        if (IsCriticalWindowsOsProcess(processId, processName, imagePath))
+        {
+            return true;
+        }
+
+        if (IsKernelAntiCheatProcess(processName, imagePath))
         {
             return true;
         }
@@ -56,14 +96,147 @@ public static class CriticalProcessGuard
         }
         catch
         {
-            // A protected/exiting process is treated conservatively by the caller's static checks.
+            // Conservative handling by callers.
         }
+
+        return false;
+    }
+
+    public static bool IsCriticalWindowsOsProcess(int processId, string? processName = null, string? imagePath = null)
+    {
+        if (processId <= 0 || processId == 4)
+        {
+            return true;
+        }
+
+        string name = NormalizeImageName(processName);
+        if (string.IsNullOrWhiteSpace(name) && processId > 0)
+        {
+            name = NormalizeImageName(ProcessInspector.GetProcessNameSafe(processId));
+        }
+
+        if (CriticalWindowsOsImages.Contains(name))
+        {
+            return true;
+        }
+
+        // "System" process special case (name may be "System")
+        string bare = NormalizeBareName(processName);
+        if (string.Equals(bare, "system", StringComparison.OrdinalIgnoreCase) && processId == 4)
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    public static bool IsKernelAntiCheatProcess(string? processName = null, string? imagePath = null)
+    {
+        string name = NormalizeImageName(processName);
+        if (KernelAntiCheatImages.Contains(name))
+        {
+            return true;
+        }
+
+        // Also match by image filename when process name is unavailable.
+        if (!string.IsNullOrWhiteSpace(imagePath))
+        {
+            string fileName = NormalizeImageName(Path.GetFileName(imagePath));
+            if (KernelAntiCheatImages.Contains(fileName))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static bool IsProtectedFromTermination(int processId, string? processName = null, string? imagePath = null)
+        => IsCriticalWindowsOsProcess(processId, processName, imagePath)
+           || IsKernelAntiCheatProcess(processName, imagePath)
+           || (processId > 4 && IsBreakOnTermination(processId));
+
+    public static string? GetProtectionLabel(int processId, string? processName = null, string? imagePath = null)
+    {
+        if (IsCriticalWindowsOsProcess(processId, processName, imagePath))
+        {
+            return CriticalWindowsOsLabel;
+        }
+
+        if (IsKernelAntiCheatProcess(processName, imagePath))
+        {
+            return KernelAntiCheatLabel;
+        }
+
+        if (IsCriticalProcess(processId, processName, imagePath))
+        {
+            return CriticalWindowsOsLabel;
+        }
+
+        return null;
+    }
+
+    public static bool IsProtectedSystemPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        string full;
+        try
+        {
+            full = Path.GetFullPath(NativeMethods.StripLongPathPrefix(path.Trim().TrimEnd('\\', '/')));
+        }
+        catch
+        {
+            return false;
+        }
+
+        string normalized = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        // Drive root (e.g. C:\)
+        string? root = Path.GetPathRoot(normalized);
+        if (!string.IsNullOrWhiteSpace(root))
+        {
+            string rootNorm = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (string.Equals(normalized, rootNorm, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        string systemRoot = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        string programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        string programDataMicrosoft = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Microsoft");
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string localWindows = string.IsNullOrWhiteSpace(localAppData)
+            ? string.Empty
+            : Path.Combine(localAppData, "Microsoft", "Windows");
+
+        if (IsSameOrUnder(normalized, systemRoot)) return true;
+        if (IsSameOrUnder(normalized, Path.Combine(systemRoot, "System32"))) return true;
+        if (IsSameOrUnder(normalized, Path.Combine(systemRoot, "SysWOW64"))) return true;
+        if (IsSameOrUnder(normalized, Path.Combine(systemRoot, "WinSxS"))) return true;
+        if (IsSameOrUnder(normalized, Path.Combine(systemRoot, "Boot"))) return true;
+        if (IsSameOrUnder(normalized, Path.Combine(systemRoot, "Fonts"))) return true;
+        if (IsSameOrUnder(normalized, Path.Combine(systemRoot, "servicing"))) return true;
+        if (IsSameOrUnder(normalized, programFiles)) return true;
+        if (!string.IsNullOrWhiteSpace(programFilesX86) && IsSameOrUnder(normalized, programFilesX86)) return true;
+        if (IsSameOrUnder(normalized, programDataMicrosoft)) return true;
+        if (!string.IsNullOrWhiteSpace(localWindows) && IsSameOrUnder(normalized, localWindows)) return true;
 
         return false;
     }
 
     public static bool IsBreakOnTermination(int processId)
     {
+        if (processId <= 4)
+        {
+            return processId == 4;
+        }
+
         IntPtr handle = NativeMethods.OpenProcess(
             NativeMethods.PROCESS_QUERY_INFORMATION,
             false,
@@ -115,6 +288,20 @@ public static class CriticalProcessGuard
 
     public static string NormalizeImageName(string? name)
     {
+        string bare = NormalizeBareName(name);
+        if (string.IsNullOrWhiteSpace(bare))
+        {
+            return string.Empty;
+        }
+
+        return bare.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+               bare.EndsWith(".sys", StringComparison.OrdinalIgnoreCase)
+            ? bare
+            : bare + ".exe";
+    }
+
+    public static string NormalizeBareName(string? name)
+    {
         if (string.IsNullOrWhiteSpace(name))
         {
             return string.Empty;
@@ -127,40 +314,10 @@ public static class CriticalProcessGuard
             value = value.Substring(slash + 1);
         }
 
-        if (!value.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-        {
-            value += ".exe";
-        }
-
         return value;
     }
 
-    private static bool IsSystem32Image(string? imagePath)
-    {
-        if (string.IsNullOrWhiteSpace(imagePath))
-        {
-            // Protected process: the image path is unavailable, so the name alone is sufficient
-            // to keep Windows stable.
-            return true;
-        }
-
-        try
-        {
-            string path = NativeMethods.StripLongPathPrefix(imagePath.Trim());
-            string system32 = Environment.GetFolderPath(Environment.SpecialFolder.System);
-            string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-
-            return IsUnderDirectory(path, system32) ||
-                   IsUnderDirectory(path, Path.Combine(windows, "System32")) ||
-                   IsUnderDirectory(path, Path.Combine(windows, "SysWOW64"));
-        }
-        catch
-        {
-            return true;
-        }
-    }
-
-    private static bool IsUnderDirectory(string path, string directory)
+    private static bool IsSameOrUnder(string path, string directory)
     {
         if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(directory))
         {
@@ -178,5 +335,30 @@ public static class CriticalProcessGuard
         return normalizedPath.StartsWith(
             normalizedDirectory + Path.DirectorySeparatorChar,
             StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsSystem32Image(string? imagePath)
+    {
+        if (string.IsNullOrWhiteSpace(imagePath))
+        {
+            // Protected process: the image path is unavailable, so the name alone is sufficient
+            // to keep Windows stable.
+            return true;
+        }
+
+        try
+        {
+            string path = NativeMethods.StripLongPathPrefix(imagePath.Trim());
+            string system32 = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+
+            return IsSameOrUnder(path, system32) ||
+                   IsSameOrUnder(path, Path.Combine(windows, "System32")) ||
+                   IsSameOrUnder(path, Path.Combine(windows, "SysWOW64"));
+        }
+        catch
+        {
+            return true;
+        }
     }
 }

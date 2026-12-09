@@ -47,6 +47,12 @@ public sealed class OperationOutcome
 
     public List<string> Details { get; } = new();
 
+    /// <summary>True when the operation failed because elevation (UAC/admin) is required to proceed.</summary>
+    public bool RequiresRestartAsAdmin { get; init; }
+
+    /// <summary>True when the target/action is blocked because it is a protected Windows OS path.</summary>
+    public bool IsProtectedSystemPathBlocked { get; init; }
+
     public static OperationOutcome Ok(string message, int affectedCount = 1)
         => new() { Success = true, Message = message, AffectedCount = affectedCount };
 

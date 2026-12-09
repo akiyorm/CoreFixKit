@@ -1,16 +1,72 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using Microsoft.VisualBasic.FileIO;
 using WhyCantIDelete.Interop;
 using WhyCantIDelete.Models;
 
 namespace WhyCantIDelete.Services;
 
 /// <summary>
-/// Post-unlock file-system operations: recycle bin, permanent delete, rename/move and reboot scheduling.
+/// Dialog-free file-system operations for DeleteFix: silent recycle/permanent delete, retry deletion,
+/// rename/move and reboot scheduling.
 /// </summary>
 public static class FileOperations
 {
+    private const int DeleteRetryCount = 5;
+    private const int DeleteRetryDelayMs = 100;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SHFILEOPSTRUCTW
+    {
+        public IntPtr hwnd;
+        public uint wFunc;
+        [MarshalAs(UnmanagedType.LPWStr)] public string pFrom;
+        [MarshalAs(UnmanagedType.LPWStr)] public string? pTo;
+        public ushort fFlags;
+        [MarshalAs(UnmanagedType.Bool)] public bool fAnyOperationsAborted;
+        public IntPtr hNameMappings;
+        [MarshalAs(UnmanagedType.LPWStr)] public string? lpszProgressTitle;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHFileOperationW(ref SHFILEOPSTRUCTW lpFileOp);
+
+    private const uint FO_DELETE = 0x0003;
+    private const ushort FOF_ALLOWUNDO = 0x0040;
+    private const ushort FOF_NOCONFIRMATION = 0x0010;
+    private const ushort FOF_NOERRORUI = 0x0400;
+    private const ushort FOF_SILENT = 0x0004;
+
+    public static bool IsSharingViolation(Exception ex)
+    {
+        if (ex is IOException ioEx)
+        {
+            int hr = ioEx.HResult;
+            if (hr == unchecked((int)0x80070020) || hr == unchecked((int)0x80070021) || hr == unchecked((int)0x80070005))
+            {
+                return true;
+            }
+
+            int win32 = hr & 0xFFFF;
+            if (win32 == NativeMethods.ERROR_SHARING_VIOLATION || win32 == NativeMethods.ERROR_LOCK_VIOLATION || win32 == NativeMethods.ERROR_ACCESS_DENIED)
+            {
+                return true;
+            }
+        }
+
+        if (ex is UnauthorizedAccessException ua)
+        {
+            int hr = ua.HResult & 0xFFFF;
+            return hr == NativeMethods.ERROR_SHARING_VIOLATION || hr == NativeMethods.ERROR_LOCK_VIOLATION;
+        }
+
+        if (ex is Win32Exception w32)
+        {
+            return w32.NativeErrorCode is NativeMethods.ERROR_SHARING_VIOLATION or NativeMethods.ERROR_LOCK_VIOLATION;
+        }
+
+        return false;
+    }
+
     public static Task<OperationOutcome> MoveToRecycleBinAsync(string path)
     {
         return Task.Run(() =>
@@ -20,30 +76,40 @@ public static class FileOperations
                 return OperationOutcome.Fail($"The target no longer exists: {path}");
             }
 
+            if (CriticalProcessGuard.IsProtectedSystemPath(path))
+            {
+                return new OperationOutcome
+                {
+                    Success = false,
+                    Message = "Protected Windows OS path cannot be deleted or scheduled for boot deletion",
+                    IsProtectedSystemPathBlocked = true
+                };
+            }
+
             try
             {
-                if (Directory.Exists(path))
+                // Silent, no UI recycle operation. Double-null terminated pFrom.
+                string from = Path.GetFullPath(path) + "\0\0";
+                var op = new SHFILEOPSTRUCTW
                 {
-                    FileSystem.DeleteDirectory(
-                        path,
-                        UIOption.OnlyErrorDialogs,
-                        RecycleOption.SendToRecycleBin,
-                        UICancelOption.DoNothing);
+                    wFunc = FO_DELETE,
+                    pFrom = from,
+                    fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT)
+                };
+
+                int result = SHFileOperationW(ref op);
+                if (result == 0 && !op.fAnyOperationsAborted && !PathExists(path))
+                {
+                    return OperationOutcome.Ok($"Moved to the Recycle Bin: {path}");
                 }
-                else
+
+                // Fallback to direct permanent-style delete attempt is not recycle; report failure so escalation can run.
+                if (result != 0 || op.fAnyOperationsAborted || PathExists(path))
                 {
-                    FileSystem.DeleteFile(
-                        path,
-                        UIOption.OnlyErrorDialogs,
-                        RecycleOption.SendToRecycleBin,
-                        UICancelOption.DoNothing);
+                    return OperationOutcome.Fail($"Could not move the target to the Recycle Bin silently (shell result {result}).");
                 }
 
                 return OperationOutcome.Ok($"Moved to the Recycle Bin: {path}");
-            }
-            catch (OperationCanceledException)
-            {
-                return OperationOutcome.Fail("The Recycle Bin operation was cancelled.");
             }
             catch (Exception ex)
             {
@@ -54,44 +120,112 @@ public static class FileOperations
 
     public static Task<OperationOutcome> ForceDeletePermanentAsync(string path)
     {
-        return Task.Run(() =>
-        {
-            if (!PathExists(path))
-            {
-                return OperationOutcome.Ok($"The target is already gone: {path}");
-            }
+        return Task.Run(() => ForceDeletePermanentCore(path));
+    }
 
+    /// <summary>Direct attribute-reset + retry deletion engine (dialog-free).</summary>
+    public static OperationOutcome ForceDeletePermanentCore(string path)
+    {
+        if (!PathExists(path))
+        {
+            return OperationOutcome.Ok($"The target is already gone: {path}");
+        }
+
+        if (CriticalProcessGuard.IsProtectedSystemPath(path))
+        {
+            return new OperationOutcome
+            {
+                Success = false,
+                Message = "Protected Windows OS path cannot be deleted or scheduled for boot deletion",
+                IsProtectedSystemPathBlocked = true
+            };
+        }
+
+        Exception? last = null;
+
+        for (int attempt = 1; attempt <= DeleteRetryCount; attempt++)
+        {
             try
             {
                 ClearRestrictiveAttributes(path);
 
                 if (Directory.Exists(path))
                 {
-                    Directory.Delete(path, recursive: true);
+                    DeleteDirectoryBottomUp(path);
                 }
                 else
                 {
                     File.Delete(path);
                 }
 
-                return OperationOutcome.Ok($"Permanently deleted: {path}");
-            }
-            catch (UnauthorizedAccessException ex)
-            {
-                return OperationOutcome.Fail(
-                    "Access denied while deleting the target. It may still be locked or owned by another user. " +
-                    ex.Message);
-            }
-            catch (IOException ex)
-            {
-                return OperationOutcome.Fail(
-                    "The target could not be deleted because it is still in use: " + ex.Message);
+                if (!PathExists(path))
+                {
+                    return OperationOutcome.Ok($"Permanently deleted: {path}");
+                }
             }
             catch (Exception ex)
             {
-                return OperationOutcome.Fail("Permanent delete failed: " + ex.Message);
+                last = ex;
+                if (!IsSharingViolation(ex) && attempt == DeleteRetryCount)
+                {
+                    break;
+                }
             }
-        });
+
+            if (attempt < DeleteRetryCount)
+            {
+                Thread.Sleep(DeleteRetryDelayMs);
+            }
+        }
+
+        if (!PathExists(path))
+        {
+            return OperationOutcome.Ok($"Permanently deleted: {path}");
+        }
+
+        if (last is not null)
+        {
+            if (IsSharingViolation(last))
+            {
+                return OperationOutcome.Fail("The target could not be deleted because it is still in use or open in another program: " + last.Message);
+            }
+
+            if (last is UnauthorizedAccessException)
+            {
+                return OperationOutcome.Fail("Access denied while deleting the target. It may still be locked or protected. " + last.Message);
+            }
+
+            return OperationOutcome.Fail("Permanent delete failed: " + last.Message);
+        }
+
+        return OperationOutcome.Fail("Permanent delete failed for an unknown reason.");
+    }
+
+    private static void DeleteDirectoryBottomUp(string path)
+    {
+        // Delete files first, then subdirectories deepest-first.
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = false,
+            ReturnSpecialDirectories = false,
+            AttributesToSkip = 0
+        };
+
+        foreach (string file in Directory.EnumerateFiles(path, "*", options))
+        {
+            try { File.SetAttributes(file, FileAttributes.Normal); } catch { }
+            File.Delete(file);
+        }
+
+        foreach (string dir in Directory.EnumerateDirectories(path, "*", options).OrderByDescending(d => d.Length))
+        {
+            try { File.SetAttributes(dir, FileAttributes.Normal); } catch { }
+            Directory.Delete(dir, false);
+        }
+
+        try { File.SetAttributes(path, FileAttributes.Normal); } catch { }
+        Directory.Delete(path, false);
     }
 
     public static Task<OperationOutcome> MoveOrRenameAsync(string sourcePath, string destinationPath)
@@ -210,6 +344,16 @@ public static class FileOperations
         if (!PathExists(path))
         {
             return OperationOutcome.Ok($"The target is already gone: {path}");
+        }
+
+        if (CriticalProcessGuard.IsProtectedSystemPath(path))
+        {
+            return new OperationOutcome
+            {
+                Success = false,
+                Message = "Protected Windows OS path cannot be deleted or scheduled for boot deletion",
+                IsProtectedSystemPathBlocked = true
+            };
         }
 
         var details = new List<string>();

@@ -167,6 +167,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(TargetIsDirectory));
         OnPropertyChanged(nameof(HasTarget));
         OnPropertyChanged(nameof(TargetKindLabel));
+        OnPropertyChanged(nameof(CanScheduleRebootDeleteForTarget));
+        OnPropertyChanged(nameof(CanExecutePrimaryDeleteAction));
     }
 
     public void ClearTarget()
@@ -180,6 +182,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(TargetIsDirectory));
         OnPropertyChanged(nameof(HasTarget));
         OnPropertyChanged(nameof(TargetKindLabel));
+        OnPropertyChanged(nameof(CanScheduleRebootDeleteForTarget));
+        OnPropertyChanged(nameof(CanExecutePrimaryDeleteAction));
     }
 
     // ------------------------------------------------------------------ scanning / status
@@ -195,6 +199,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             }
 
             OnPropertyChanged(nameof(IsIdle));
+            OnPropertyChanged(nameof(CanExecutePrimaryDeleteAction));
         }
     }
 
@@ -203,7 +208,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public bool IsScanning
     {
         get => _isScanning;
-        set => SetProperty(ref _isScanning, value);
+        set
+        {
+            if (SetProperty(ref _isScanning, value))
+            {
+                OnPropertyChanged(nameof(CanExecutePrimaryDeleteAction));
+            }
+        }
     }
 
     public string StatusText
@@ -240,6 +251,36 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public string LockCountText => Locks.Count == 1 ? "1 Lock" : $"{Locks.Count} Locks";
 
+    /// <summary>
+    /// True when any lock is DLL/MODULE, WORKING DIR (CWD), RUNNING EXE, or a sharing-violation escalation requires tree kill.
+    /// </summary>
+    public bool RequiresProcessTreeMode { get; private set; }
+
+    /// <summary>True when every detected lock owner is protected (critical OS or kernel/anti-cheat).</summary>
+    public bool AllLocksProtectedOnly { get; private set; }
+
+    public string PrimaryDeleteActionText => RequiresProcessTreeMode ? "Kill Process Tree & Delete" : "Unlock & Delete";
+
+    public string SelectedPerItemActionText => (SelectedLock?.RequiresProcessTreeKill == true || RequiresProcessTreeMode)
+        ? "Kill Process Tree"
+        : "Unlock";
+
+    public bool CanScheduleRebootDeleteForTarget
+        => HasTarget && !CriticalProcessGuard.IsProtectedSystemPath(TargetPath);
+
+    public bool CanExecutePrimaryDeleteAction
+        => IsIdle && HasTarget && !CriticalProcessGuard.IsProtectedSystemPath(TargetPath) && !AllLocksProtectedOnly;
+
+    public void SetRequiresProcessTreeMode(bool value)
+    {
+        if (RequiresProcessTreeMode == value) return;
+        RequiresProcessTreeMode = value;
+        OnPropertyChanged(nameof(RequiresProcessTreeMode));
+        OnPropertyChanged(nameof(PrimaryDeleteActionText));
+        OnPropertyChanged(nameof(SelectedPerItemActionText));
+        OnPropertyChanged(nameof(CanExecutePrimaryDeleteAction));
+    }
+
     public void SetLocks(IEnumerable<LockedProcessInfo> locks)
     {
         Locks.Clear();
@@ -249,11 +290,29 @@ public sealed class MainViewModel : INotifyPropertyChanged
             Locks.Add(info);
         }
 
+        bool treeMode = Locks.Any(l => l.LoadedModuleDetected || l.CwdDetected);
+        SetRequiresProcessTreeMode(treeMode);
+
+        bool allProtected = Locks.Count > 0 && Locks.All(l => l.IsProtected);
+        if (AllLocksProtectedOnly != allProtected)
+        {
+            AllLocksProtectedOnly = allProtected;
+            OnPropertyChanged(nameof(AllLocksProtectedOnly));
+            OnPropertyChanged(nameof(CanExecutePrimaryDeleteAction));
+        }
+
         OnPropertyChanged(nameof(HasLocks));
         OnPropertyChanged(nameof(LockCountText));
+        OnPropertyChanged(nameof(PrimaryDeleteActionText));
+        OnPropertyChanged(nameof(SelectedPerItemActionText));
+        OnPropertyChanged(nameof(CanScheduleRebootDeleteForTarget));
     }
 
-    public void ClearLocks() => SetLocks(Array.Empty<LockedProcessInfo>());
+    public void ClearLocks()
+    {
+        SetLocks(Array.Empty<LockedProcessInfo>());
+        SetRequiresProcessTreeMode(false);
+    }
 
     public LockedProcessInfo? SelectedLock
     {
@@ -279,6 +338,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public bool SelectedCanStopService => _selectedLock?.CanStopService == true;
 
+    public bool SelectedRequiresProcessTreeKill => _selectedLock?.RequiresProcessTreeKill == true || RequiresProcessTreeMode;
+
     public bool SelectedHasServices => _selectedLock?.HasServices == true;
 
     public bool SelectedHasHandleEvidence => _selectedLock?.HasHandleEvidence == true;
@@ -295,6 +356,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(SelectedHasServices));
         OnPropertyChanged(nameof(SelectedHasHandleEvidence));
         OnPropertyChanged(nameof(SelectedServiceLabel));
+        OnPropertyChanged(nameof(SelectedRequiresProcessTreeKill));
+        OnPropertyChanged(nameof(SelectedPerItemActionText));
+        OnPropertyChanged(nameof(PrimaryDeleteActionText));
     }
 
     // ------------------------------------------------------------------ elevation

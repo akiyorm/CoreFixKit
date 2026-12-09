@@ -62,6 +62,11 @@ public sealed class LockedProcessInfo
     /// </summary>
     public bool IsCriticalSystemProcess { get; set; }
 
+    /// <summary>True when this is a kernel/anti-cheat protected process that must never be terminated.</summary>
+    public bool IsKernelAntiCheatProtected { get; set; }
+
+    public string? ProtectionLabel { get; set; }
+
     public string? RestartManagerAppName { get; set; }
 
     public string? RestartManagerServiceName { get; set; }
@@ -82,16 +87,25 @@ public sealed class LockedProcessInfo
     /// <summary>Human-readable handle evidence: handle value plus the granted access mask.</summary>
     public List<string> HandleDetails { get; } = new();
 
+    /// <summary>Number of processes in the resolved kill-tree for this lock owner (including descendants/ancestors as applicable).</summary>
+    public int ProcessTreeProcessCount { get; set; }
+
+    /// <summary>Number of resolved safe root ancestor processes for this lock owner.</summary>
+    public int ProcessTreeRootCount { get; set; }
+
     public bool HasFileHandleLock => RestartManagerDetected || NtHandleDetected;
 
     public bool HasServices => Services.Count > 0;
 
-    /// <summary>True when the anti-BSOD guard blocks destructive actions for this process.</summary>
-    public bool IsProtected => IsCritical || IsCriticalSystemProcess;
+    /// <summary>True when termination/handle close is blocked by OS or anti-cheat protection.</summary>
+    public bool IsProtected => IsCritical || IsCriticalSystemProcess || IsKernelAntiCheatProtected;
 
     public bool CanCloseHandle => IsRunning && !IsProtected && SourceHandles.Count > 0;
 
     public bool CanKill => IsRunning && !IsProtected && ProcessId != Environment.ProcessId;
+
+    /// <summary>True when this lock requires process-tree termination (module/CWD/running exe or escalated sharing violation).</summary>
+    public bool RequiresProcessTreeKill => LoadedModuleDetected || CwdDetected;
 
     public bool CanStopService => IsRunning && !IsCriticalSystemProcess && HasSingleStoppableService;
 
@@ -150,6 +164,10 @@ public sealed class LockedProcessInfo
     public string HandleSummaryText => SourceHandles.Count == 0
         ? "No NT file handle captured"
         : string.Join(", ", SourceHandles.Select(handle => $"0x{handle.ToInt64():X}"));
+
+    public string ProcessTreeMetaText => ProcessTreeProcessCount > 0
+        ? $"Process tree: {ProcessTreeProcessCount} process(es), {Math.Max(ProcessTreeRootCount, 1)} root(s)"
+        : "Process tree: not resolved";
 
     public IReadOnlyList<string> LockTypes
     {
@@ -232,7 +250,11 @@ public sealed class LockedProcessInfo
         }
     }
 
-    public string CriticalBadgeText => "CRITICAL OS PROCESS (Protected)";
+    public string CriticalBadgeText => string.IsNullOrWhiteSpace(ProtectionLabel)
+        ? "CRITICAL OS PROCESS (Protected)"
+        : ProtectionLabel!;
+
+    public string ProtectionDisplayText => CriticalBadgeText;
 
     public DetectionMethod Detection =>
         RestartManagerDetected && NtHandleDetected

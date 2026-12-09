@@ -536,78 +536,13 @@ public static class AdvancedLockScanner
         return info;
     }
 
-    private static string NormalizePath(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return string.Empty;
-        }
+    private static string NormalizePath(string? path) => DeleteFixPathMatcher.Normalize(path);
 
-        string value = NativeMethods.StripLongPathPrefix(path.Trim());
-        return value.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-    }
-
-    private static string NormalizeDirectoryPath(string? path)
-    {
-        string value = NormalizePath(path);
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return string.Empty;
-        }
-
-        if (value.Length == 2 && value[1] == ':')
-        {
-            return value + Path.DirectorySeparatorChar;
-        }
-
-        if (value.Length == 3 && value[1] == ':' && value[2] == Path.DirectorySeparatorChar)
-        {
-            return value;
-        }
-
-        return value;
-    }
+    private static string NormalizeDirectoryPath(string? path) => DeleteFixPathMatcher.Normalize(path);
 
     private static bool IsPathMatch(string candidate, string target, bool isDirectory)
-    {
-        if (string.IsNullOrWhiteSpace(candidate) || string.IsNullOrWhiteSpace(target))
-        {
-            return false;
-        }
-
-        if (string.Equals(candidate, target, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        if (!isDirectory)
-        {
-            return false;
-        }
-
-        string prefix = target.EndsWith(Path.DirectorySeparatorChar)
-            ? target
-            : target + Path.DirectorySeparatorChar;
-
-        return candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
-    }
+        => DeleteFixPathMatcher.IsPathMatchOrDescendant(candidate, target, isDirectory);
 
     private static bool IsSameOrSubdirectory(string candidate, string target)
-    {
-        if (string.IsNullOrWhiteSpace(candidate) || string.IsNullOrWhiteSpace(target))
-        {
-            return false;
-        }
-
-        if (string.Equals(candidate, target, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        string prefix = target.EndsWith(Path.DirectorySeparatorChar)
-            ? target
-            : target + Path.DirectorySeparatorChar;
-
-        return candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
-    }
+        => DeleteFixPathMatcher.IsPathMatchOrDescendant(candidate, target, true);
 }

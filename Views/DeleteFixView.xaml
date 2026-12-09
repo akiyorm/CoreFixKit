@@ -438,6 +438,12 @@
                                                                FontSize="9.5"
                                                                Foreground="{StaticResource TextSecondaryBrush}" />
 
+                                                    <TextBlock Text="{Binding ProcessTreeMetaText}"
+                                                               Margin="0,2,0,0"
+                                                               FontSize="9"
+                                                               Foreground="{StaticResource TextMutedBrush}"
+                                                               TextTrimming="CharacterEllipsis" />
+
                                                     <WrapPanel Margin="0,6,0,0">
                                                         <Border Style="{StaticResource BadgeFile}" Visibility="{Binding HasFileHandleLock, Converter={StaticResource BoolToVis}}">
                                                             <TextBlock Text="FILE HANDLE" Style="{StaticResource BadgeText}" Foreground="{StaticResource BlueTextBrush}" />
@@ -479,36 +485,16 @@
                                 Padding="16,10,16,12">
                             <StackPanel>
                                 <Button Style="{StaticResource PrimaryPill}"
-                                        Content="Unlock All &amp; Delete"
-                                        IsEnabled="{Binding IsIdle}"
+                                        Content="{Binding PrimaryDeleteActionText}"
+                                        IsEnabled="{Binding CanExecutePrimaryDeleteAction}"
                                         Click="UnlockAll_Click" />
 
                                 <Button Content="Schedule Reboot Delete"
                                         Style="{StaticResource GhostPill}"
                                         Height="36"
                                         Margin="0,7,0,0"
-                                        IsEnabled="{Binding IsIdle}"
+                                        IsEnabled="{Binding CanScheduleRebootDeleteForTarget}"
                                         Click="ScheduleReboot_Click" />
-
-                                <Grid Margin="0,7,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="7" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <Button Grid.Column="0"
-                                            Content="Copy Report"
-                                            Style="{StaticResource GhostButton}"
-                                            Height="32"
-                                            Click="CopyLockReport_Click" />
-
-                                    <Button Grid.Column="2"
-                                            Content="Export Report..."
-                                            Style="{StaticResource GhostButton}"
-                                            Height="32"
-                                            Click="ExportLockReport_Click" />
-                                </Grid>
                             </StackPanel>
                         </Border>
                     </Grid>
@@ -605,11 +591,11 @@
                                                   Fill="Transparent" />
                                         </Viewbox>
                                         <StackPanel>
-                                            <TextBlock Text="Protected Windows System Process"
+                                            <TextBlock Text="{Binding SelectedLock.ProtectionDisplayText, TargetNullValue=Protected Windows System Process}"
                                                        FontSize="11.5"
                                                        FontWeight="SemiBold"
                                                        Foreground="{StaticResource RoseTextBrush}" />
-                                            <TextBlock Text="Termination is disabled to prevent system instability (BSOD). Handle and service actions are blocked as well."
+                                            <TextBlock Text="Termination, suspension, and handle-close actions are blocked for protected components. Use Schedule Reboot Delete only for valid non-OS paths."
                                                        Margin="0,3,0,0"
                                                        FontSize="10.5"
                                                        LineHeight="15"
@@ -706,14 +692,14 @@
                                     <Button Style="{StaticResource PrimaryPill}"
                                             Height="44"
                                             Margin="0,0,0,8"
-                                            Visibility="{Binding SelectedCanCloseHandle, Converter={StaticResource BoolToVis}}"
-                                            Click="CloseHandle_Click">
+                                            Visibility="{Binding SelectedCanKill, Converter={StaticResource BoolToVis}}"
+                                            Click="ContextualAction_Click">
                                         <StackPanel Orientation="Horizontal">
                                             <Viewbox Width="14" Height="14" Margin="0,0,8,0">
                                                 <Path Data="M12,2 C8.7,2 6,4.7 6,8 L6,9 L4,9 C3.45,9 3,9.45 3,10 L3,20 C3,20.55 3.45,21 4,21 L20,21 C20.55,21 21,20.55 21,20 L21,10 C21,9.45 20.55,9 20,9 L18,9 L18,8 C18,4.7 15.3,2 12,2 Z M12,4 C14.2,4 16,5.8 16,8 L16,9 L8,9 L8,8 C8,5.8 9.8,4 12,4 Z"
                                                       Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                                             </Viewbox>
-                                            <TextBlock Text="Close Handle" />
+                                            <TextBlock Text="{Binding SelectedPerItemActionText}" />
                                         </StackPanel>
                                     </Button>
 
@@ -730,23 +716,6 @@
                                                       Fill="Transparent" />
                                             </Viewbox>
                                             <TextBlock Text="Stop Service" />
-                                        </StackPanel>
-                                    </Button>
-
-                                    <Button Style="{StaticResource DangerButton}"
-                                            Height="44"
-                                            Margin="0,0,0,8"
-                                            Visibility="{Binding SelectedCanKill, Converter={StaticResource BoolToVis}}"
-                                            Click="KillProcess_Click">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Viewbox Width="13" Height="13" Margin="0,0,8,0">
-                                                <Path Data="M6,6 L18,18 M18,6 L6,18"
-                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                                      StrokeThickness="1.8"
-                                                      StrokeStartLineCap="Round"
-                                                      StrokeEndLineCap="Round" />
-                                            </Viewbox>
-                                            <TextBlock Text="Kill Process" />
                                         </StackPanel>
                                     </Button>
 
@@ -767,12 +736,6 @@
                                         </StackPanel>
                                     </Button>
                                 </StackPanel>
-
-                                <Button Content="Export Lock Report..."
-                                        Style="{StaticResource GhostButton}"
-                                        Height="38"
-                                        Margin="0,8,0,0"
-                                        Click="ExportLockReport_Click" />
                             </StackPanel>
                         </ScrollViewer>
                     </Grid>

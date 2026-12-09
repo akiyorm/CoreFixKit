@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using WhyCantIDelete.Interop;
 using WhyCantIDelete.Models;
+using WhyCantIDelete.Services;
 
 namespace WhyCantIDelete.Services;
 
@@ -19,6 +20,27 @@ public sealed class HandleCloser
 
     public Task<OperationOutcome> TerminateProcessAsync(LockedProcessInfo info, bool allowCritical = false)
         => Task.Run(async () => await TerminateProcessCoreAsync(info, allowCritical).ConfigureAwait(false));
+
+    public Task<OperationOutcome> TerminateProcessTreeAsync(LockedProcessInfo info, string targetPath)
+        => TerminateProcessTreeAsync(new[] { info }, targetPath);
+
+    public async Task<OperationOutcome> TerminateProcessTreeAsync(IEnumerable<LockedProcessInfo> processes, string targetPath)
+    {
+        NativeMethods.TryEnableSeDebugPrivilege();
+
+        List<LockedProcessInfo> list = processes
+            .Where(p => p is not null && !p.IsProtected && p.ProcessId != Environment.ProcessId)
+            .GroupBy(p => p.ProcessId)
+            .Select(g => g.First())
+            .ToList();
+
+        if (list.Count == 0)
+        {
+            return OperationOutcome.Fail("No safe, non-protected process was selected for process-tree termination.");
+        }
+
+        return await ProcessTreeService.KillProcessTreeAsync(list.Select(p => p.ProcessId), targetPath).ConfigureAwait(false);
+    }
 
     public async Task<OperationOutcome> TerminateAllProcessesAsync(IEnumerable<LockedProcessInfo> processes)
     {
@@ -366,9 +388,17 @@ public sealed class HandleCloser
             }
             catch (Win32Exception ex) when (ex.NativeErrorCode == NativeMethods.ERROR_ACCESS_DENIED)
             {
-                return OperationOutcome.Fail(
-                    $"Access denied while terminating {info.DisplayName} (PID {info.ProcessId}). " +
-                    "Restart WhyCan'tIDelete as Administrator.");
+                bool requiresRestart = !ProcessInspector.IsAdministrator && !info.IsProtected;
+                string message = requiresRestart
+                    ? "Administrator privileges are required to terminate this elevated/system-session process"
+                    : $"Access denied while terminating {info.DisplayName} (PID {info.ProcessId}). Protected/anti-cheat/PPL processes may require Schedule Reboot Delete.";
+
+                return new OperationOutcome
+                {
+                    Success = false,
+                    Message = message,
+                    RequiresRestartAsAdmin = requiresRestart
+                };
             }
             catch (InvalidOperationException)
             {

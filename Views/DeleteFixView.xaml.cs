@@ -1,6 +1,9 @@
 using System;
 using System.Diagnostics;
-using System.Text;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -316,21 +319,19 @@ public partial class DeleteFixView : UserControl
                 ApplyOrbState(
                     OrbVisualState.Locked,
                     $"{result.Processes.Count} {noun} locking this target",
-                    "Choose a process to inspect, or unlock everything at once.");
-
+                    "Choose a process to inspect, or use the primary action below.");
                 viewModel.StatusText = $"{result.Processes.Count} lock owner(s) found.";
                 await GoToAsync(AppPage.Results);
             }
             else if (result.ProbeLocked)
             {
+                viewModel.SetRequiresProcessTreeMode(true);
                 ApplyOrbState(
                     OrbVisualState.Warning,
                     "A lock exists, but its owner is hidden",
-                    "Restart as Administrator for kernel visibility, or schedule a reboot delete.");
-
+                    "Sharing violation detected. Use 'Kill Process Tree & Delete' or schedule a reboot delete.");
                 viewModel.StatusText = "Sharing violation detected without a named owner.";
                 ShowToast(viewModel.StatusText, StatusKind.Warning);
-
                 if (viewModel.IsSubPage)
                 {
                     await GoToAsync(AppPage.Home);
@@ -341,11 +342,9 @@ public partial class DeleteFixView : UserControl
                 ApplyOrbState(
                     OrbVisualState.Unlocked,
                     "No active locks found",
-                    "This target is free. You can delete it right now.");
-
-                viewModel.StatusText = "No locks found — the target is free.";
+                    "This target appears free. You can delete it now.");
+                viewModel.StatusText = "No locks found — the target appears free.";
                 ShowToast(viewModel.StatusText, StatusKind.Success);
-
                 if (viewModel.IsSubPage)
                 {
                     await GoToAsync(AppPage.Home);
@@ -373,31 +372,16 @@ public partial class DeleteFixView : UserControl
 
     private static string BuildScanMeta(ScanResult result)
     {
-        var parts = new List<string>
+        var parts = new System.Collections.Generic.List<string>
         {
             result.TargetIsDirectory ? $"{result.FilesScanned} files" : "1 file",
             $"{result.Duration.TotalSeconds:0.0}s"
         };
 
-        if (result.DeepScanPerformed)
-        {
-            parts.Add("NT handles");
-        }
-
-        if (result.ModuleScanPerformed)
-        {
-            parts.Add("modules");
-        }
-
-        if (result.CwdScanPerformed)
-        {
-            parts.Add("CWD");
-        }
-
-        if (result.ServiceScanPerformed)
-        {
-            parts.Add("services");
-        }
+        if (result.DeepScanPerformed) parts.Add("NT handles");
+        if (result.ModuleScanPerformed) parts.Add("modules");
+        if (result.CwdScanPerformed) parts.Add("CWD");
+        if (result.ServiceScanPerformed) parts.Add("services");
 
         return string.Join(" · ", parts);
     }
@@ -433,9 +417,7 @@ public partial class DeleteFixView : UserControl
         OrbHalo.Fill = CreateHalo(accentColor);
         OrbHalo.Opacity = state == OrbVisualState.Scanning ? 0.26 : 0.15;
 
-        OrbIconLock.Visibility = state is OrbVisualState.Idle or OrbVisualState.Locked
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        OrbIconLock.Visibility = state is OrbVisualState.Idle or OrbVisualState.Locked ? Visibility.Visible : Visibility.Collapsed;
         OrbIconCheck.Visibility = state == OrbVisualState.Unlocked ? Visibility.Visible : Visibility.Collapsed;
         OrbIconSearch.Visibility = state == OrbVisualState.Scanning ? Visibility.Visible : Visibility.Collapsed;
         OrbIconWarn.Visibility = state == OrbVisualState.Warning ? Visibility.Visible : Visibility.Collapsed;
@@ -447,10 +429,9 @@ public partial class DeleteFixView : UserControl
         bool canViewLocks = state == OrbVisualState.Locked && viewModel.HasLocks;
         OrbViewLocksButton.Visibility = canViewLocks ? Visibility.Visible : Visibility.Collapsed;
 
-        bool canDelete = state == OrbVisualState.Unlocked &&
+        bool canDelete = (state == OrbVisualState.Unlocked || state == OrbVisualState.Warning) &&
                          viewModel.HasTarget &&
                          PathExists(viewModel.TargetPath);
-
         OrbDeleteButton.Visibility = canDelete ? Visibility.Visible : Visibility.Collapsed;
         OrbDeletePermButton.Visibility = canDelete ? Visibility.Visible : Visibility.Collapsed;
 
@@ -476,10 +457,7 @@ public partial class DeleteFixView : UserControl
         _orbBreathe?.Stop(this);
     }
 
-    private void StartStoryboard(Storyboard? storyboard)
-    {
-        storyboard?.Begin(this, true);
-    }
+    private void StartStoryboard(Storyboard? storyboard) => storyboard?.Begin(this, true);
 
     private static RadialGradientBrush CreateHalo(Color color)
     {
@@ -491,18 +469,13 @@ public partial class DeleteFixView : UserControl
         return brush;
     }
 
-    private async void OrbViewLocks_Click(object sender, RoutedEventArgs e)
-        => await GoToAsync(AppPage.Results);
+    private async void OrbViewLocks_Click(object sender, RoutedEventArgs e) => await GoToAsync(AppPage.Results);
 
     // ------------------------------------------------------------------ results actions
 
     private async void Rescan_Click(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not MainViewModel viewModel)
-        {
-            return;
-        }
-
+        if (DataContext is not MainViewModel viewModel) return;
         if (!viewModel.IsBusy && PathExists(viewModel.TargetPath))
         {
             await ScanPathAsync(viewModel.TargetPath);
@@ -511,11 +484,7 @@ public partial class DeleteFixView : UserControl
 
     private async void LockCard_Click(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not MainViewModel viewModel)
-        {
-            return;
-        }
-
+        if (DataContext is not MainViewModel viewModel) return;
         if (sender is Button { Tag: LockedProcessInfo info })
         {
             viewModel.SelectedLock = info;
@@ -525,314 +494,265 @@ public partial class DeleteFixView : UserControl
 
     private async void UnlockAll_Click(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not MainViewModel viewModel)
-        {
-            return;
-        }
-
-        if (viewModel.IsBusy)
-        {
-            return;
-        }
+        if (DataContext is not MainViewModel viewModel) return;
+        if (viewModel.IsBusy) return;
 
         string path = viewModel.TargetPath;
-
         if (!PathExists(path))
         {
             ShowToast("Choose an existing file or folder first.", StatusKind.Warning);
             return;
         }
 
-        List<LockedProcessInfo> locks = viewModel.Locks.ToList();
+        if (CriticalProcessGuard.IsProtectedSystemPath(path))
+        {
+            ShowToast("Protected Windows OS path cannot be deleted or scheduled for boot deletion", StatusKind.Error);
+            return;
+        }
 
+        var locks = viewModel.Locks.ToList();
         if (locks.Count == 0)
         {
             await DeleteTargetAsync(permanent: false, askConfirmation: !viewModel.Settings.SendToRecycleBin);
             return;
         }
 
+        bool allProtected = locks.Count > 0 && locks.All(l => l.IsProtected);
+        if (allProtected)
+        {
+            ShowToast("All locking processes are protected (Critical Windows OS / Kernel Anti-Cheat). Kill Process Tree is disabled.", StatusKind.Warning);
+            if (!CriticalProcessGuard.IsProtectedSystemPath(path))
+            {
+                ShowToast("Schedule Reboot Delete is available for this non-OS path.", StatusKind.Info);
+            }
+            return;
+        }
+
+        bool treeMode = viewModel.RequiresProcessTreeMode || locks.Any(l => l.RequiresProcessTreeKill);
         viewModel.IsBusy = true;
         bool removed = false;
 
         try
         {
-            List<LockedProcessInfo> closable = locks.Where(info => info.CanCloseHandle).ToList();
-
-            if (closable.Count > 0)
+            // If explorer.exe itself directly holds the lock, close matching windows instead of killing explorer.
+            if (await TryHandleExplorerOnlyLocksAsync(path, locks))
             {
-                foreach (LockedProcessInfo info in closable)
+                OperationOutcome deleteOutcome = await DeleteWithSettingsAsync(path);
+                if (deleteOutcome.Success)
                 {
-                    viewModel.StatusText = $"Closing file handles inside {info.DisplayName}...";
-                    OperationOutcome closeOutcome = await _handleCloser.CloseSpecificHandlesAsync(info);
-                    viewModel.StatusText = closeOutcome.Message;
+                    HandleTargetRemoved(deleteOutcome.Message);
+                    removed = true;
+                }
+                else if (IsSharingViolationOutcome(deleteOutcome))
+                {
+                    await TryEscalateSharingViolationAsync(path, deleteOutcome.Message);
+                }
+                else
+                {
+                    ShowToast(deleteOutcome.Message, StatusKind.Error);
                 }
 
-                await Task.Delay(220);
-            }
-
-            OperationOutcome deleteOutcome = await DeleteWithSettingsAsync(path);
-
-            if (deleteOutcome.Success)
-            {
-                removed = true;
-                HandleTargetRemoved(deleteOutcome.Message);
                 return;
             }
 
-            LockedProcessInfo? serviceOwner = locks.FirstOrDefault(info => info.CanStopService);
-            ServiceInfo? service = serviceOwner?.SingleStoppableService;
-
-            if (serviceOwner is not null && service is not null)
+            if (!treeMode)
             {
-                var serviceConfirm = new ConfirmDialog(
-                    "The target is still locked",
-                    $"Stop \"{service.Label}\" hosted by {serviceOwner.DisplayName} (PID {serviceOwner.ProcessId}) " +
-                    "and retry the deletion? Dependent applications may stop working until the service is restarted.",
-                    "Stop service & retry",
-                    danger: true,
-                    detail: service.Name);
-
-                Window? owner = Window.GetWindow(this);
-                if (owner is not null)
-                {
-                    serviceConfirm.Owner = owner;
-                }
-
-                if (serviceConfirm.ShowDialog() == true)
-                {
-                    viewModel.StatusText = $"Stopping {service.Name}...";
-                    OperationOutcome stopOutcome = await _handleCloser.StopServiceAsync(serviceOwner, service);
-                    viewModel.StatusText = stopOutcome.Message;
-                    ShowToast(stopOutcome.Message, stopOutcome.Success ? StatusKind.Success : StatusKind.Error);
-
-                    await Task.Delay(350);
-                    deleteOutcome = await DeleteWithSettingsAsync(path);
-
-                    if (deleteOutcome.Success)
-                    {
-                        removed = true;
-                        HandleTargetRemoved(deleteOutcome.Message);
-                        return;
-                    }
-                }
+                removed = await TryUnlockAndDeleteAsync(path, locks);
+            }
+            else
+            {
+                removed = await TryKillTreeAndDeleteAsync(path, locks);
             }
 
-            List<LockedProcessInfo> killable = locks.Where(info => info.CanKill).ToList();
-
-            if (killable.Count > 0)
+            if (!removed && PathExists(path) && IsSharingViolationOutcomeSafe(viewModel.StatusText))
             {
-                bool approved = true;
-
-                if (viewModel.Settings.ConfirmBeforeKill)
-                {
-                    string detail = string.Join(
-                        Environment.NewLine,
-                        killable.Take(10).Select(info => $"{info.DisplayName} (PID {info.ProcessId})"));
-
-                    if (killable.Count > 10)
-                    {
-                        detail += $"{Environment.NewLine}… and {killable.Count - 10} more.";
-                    }
-
-                    var killConfirm = new ConfirmDialog(
-                        "Processes must be terminated",
-                        $"{killable.Count} locking process(es) will be terminated before the target is deleted. " +
-                        "Unsaved work in these applications will be lost. Critical system processes are skipped automatically.",
-                        $"Kill {killable.Count} process(es) & retry",
-                        danger: true,
-                        detail: detail);
-
-                    Window? owner = Window.GetWindow(this);
-                    if (owner is not null)
-                    {
-                        killConfirm.Owner = owner;
-                    }
-
-                    approved = killConfirm.ShowDialog() == true;
-                }
-
-                if (approved)
-                {
-                    viewModel.StatusText = "Terminating locking processes...";
-                    OperationOutcome killOutcome = await _handleCloser.TerminateAllProcessesAsync(killable);
-                    viewModel.StatusText = killOutcome.Message;
-                    ShowToast(killOutcome.Message, killOutcome.Success ? StatusKind.Success : StatusKind.Error);
-
-                    await Task.Delay(350);
-                    deleteOutcome = await DeleteWithSettingsAsync(path);
-
-                    if (deleteOutcome.Success)
-                    {
-                        removed = true;
-                        HandleTargetRemoved(deleteOutcome.Message);
-                        return;
-                    }
-                }
+                await TryEscalateSharingViolationAsync(path, viewModel.StatusText);
             }
-
-            viewModel.StatusText = deleteOutcome.Message;
-            ShowToast(deleteOutcome.Message, StatusKind.Error);
-
-            var rebootConfirm = new ConfirmDialog(
-                "Still locked after unlock",
-                "The target is still held by the kernel or a protected component. " +
-                "Schedule it for deletion during the next Windows reboot? This requires Administrator rights.",
-                "Schedule reboot delete",
-                danger: false,
-                detail: path);
-
-            Window? rebootOwner = Window.GetWindow(this);
-            if (rebootOwner is not null)
-            {
-                rebootConfirm.Owner = rebootOwner;
-            }
-
-            if (rebootConfirm.ShowDialog() == true)
-            {
-                OperationOutcome scheduled = await Task.Run(() => FileOperations.ScheduleDeleteOnReboot(path));
-                ShowToast(scheduled.Message, scheduled.Success ? StatusKind.Success : StatusKind.Error);
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowToast("Unlock & delete failed: " + ex.Message, StatusKind.Error);
         }
         finally
         {
             viewModel.IsBusy = false;
-
-            if (!removed && PathExists(path))
+            if (!removed && PathExists(path) && !viewModel.IsScanning)
             {
                 await ScanPathAsync(path);
             }
         }
     }
 
+    private async Task<bool> TryUnlockAndDeleteAsync(string path, System.Collections.Generic.List<LockedProcessInfo> locks)
+    {
+        if (DataContext is not MainViewModel viewModel) return false;
+
+        var closable = locks.Where(i => i.CanCloseHandle).ToList();
+        if (closable.Count > 0)
+        {
+            bool anyFailed = false;
+            foreach (LockedProcessInfo info in closable)
+            {
+                viewModel.StatusText = $"Closing file handles inside {info.DisplayName}...";
+                OperationOutcome closeOutcome = await _handleCloser.CloseSpecificHandlesAsync(info);
+                viewModel.StatusText = closeOutcome.Message;
+                if (!closeOutcome.Success) anyFailed = true;
+            }
+
+            await Task.Delay(220);
+
+            OperationOutcome deleteOutcome = await DeleteWithSettingsAsync(path);
+            if (deleteOutcome.Success)
+            {
+                HandleTargetRemoved(deleteOutcome.Message);
+                return true;
+            }
+
+            if (anyFailed || IsSharingViolationOutcome(deleteOutcome))
+            {
+                viewModel.SetRequiresProcessTreeMode(true);
+                ShowToast("Handle close did not fully release the lock. Escalating to Kill Process Tree & Delete.", StatusKind.Warning);
+                return await TryKillTreeAndDeleteAsync(path, locks);
+            }
+
+            viewModel.StatusText = deleteOutcome.Message;
+            ShowToast(deleteOutcome.Message, StatusKind.Error);
+            return false;
+        }
+
+        // No closable handles but handle-only mode requested; escalate.
+        viewModel.SetRequiresProcessTreeMode(true);
+        return await TryKillTreeAndDeleteAsync(path, locks);
+    }
+
+    private async Task<bool> TryKillTreeAndDeleteAsync(string path, System.Collections.Generic.List<LockedProcessInfo> locks)
+    {
+        if (DataContext is not MainViewModel viewModel) return false;
+
+        if (CriticalProcessGuard.IsProtectedSystemPath(path))
+        {
+            ShowToast("Protected Windows OS path cannot be deleted or scheduled for boot deletion", StatusKind.Error);
+            return false;
+        }
+
+        // Handle explorer.exe direct locks by closing matching windows (never kill explorer.exe).
+        if (await TryHandleExplorerOnlyLocksAsync(path, locks))
+        {
+            OperationOutcome del = await DeleteWithSettingsAsync(path);
+            if (del.Success) { HandleTargetRemoved(del.Message); return true; }
+            if (IsSharingViolationOutcome(del)) { await TryEscalateSharingViolationAsync(path, del.Message); return false; }
+            ShowToast(del.Message, StatusKind.Error);
+        }
+
+        bool allProtected = locks.Count > 0 && locks.All(l => l.IsProtected);
+        if (allProtected)
+        {
+            ShowToast("All locking processes are protected (Critical Windows OS / Kernel Anti-Cheat). Kill Process Tree is disabled.", StatusKind.Warning);
+            if (!CriticalProcessGuard.IsProtectedSystemPath(path))
+            {
+                await PromptScheduleRebootDeleteAsync(path, "Protected lock owners detected");
+            }
+            return false;
+        }
+
+        // Optionally stop services first if helpful
+        LockedProcessInfo? serviceOwner = locks.FirstOrDefault(info => info.CanStopService);
+        ServiceInfo? service = serviceOwner?.SingleStoppableService;
+        if (serviceOwner is not null && service is not null)
+        {
+            var serviceConfirm = new ConfirmDialog(
+                "Stop Windows service before process-tree termination",
+                $"Stop \"{service.Label}\" hosted by {serviceOwner.DisplayName} (PID {serviceOwner.ProcessId}) and retry deletion?",
+                "Stop service & continue",
+                danger: true,
+                detail: service.Name);
+            Window? owner = Window.GetWindow(this);
+            if (owner is not null) serviceConfirm.Owner = owner;
+            if (serviceConfirm.ShowDialog() == true)
+            {
+                viewModel.StatusText = $"Stopping {service.Name}...";
+                OperationOutcome stopOutcome = await _handleCloser.StopServiceAsync(serviceOwner, service);
+                ShowToast(stopOutcome.Message, stopOutcome.Success ? StatusKind.Success : StatusKind.Error);
+                await Task.Delay(300);
+            }
+        }
+
+        var killable = locks.Where(i => (i.CanKill || i.RequiresProcessTreeKill) && !i.IsProtected)
+            .GroupBy(i => i.ProcessId).Select(g => g.First()).ToList();
+        if (killable.Count == 0)
+        {
+            ShowToast("No safe, non-protected process could be terminated. Consider Schedule Reboot Delete.", StatusKind.Warning);
+            if (!CriticalProcessGuard.IsProtectedSystemPath(path))
+            {
+                await PromptScheduleRebootDeleteAsync(path, "No terminable process available");
+            }
+            return false;
+        }
+
+        if (viewModel.Settings.ConfirmBeforeKill)
+        {
+            string detail = string.Join(Environment.NewLine, killable.Take(10).Select(i => $"{i.DisplayName} (PID {i.ProcessId})"));
+            if (killable.Count > 10) detail += Environment.NewLine + $"… and {killable.Count - 10} more.";
+            var confirm = new ConfirmDialog(
+                "Kill process tree(s) and delete",
+                "The full process tree(s) for locking processes will be suspended and terminated before deletion. " +
+                "Watchdog/child processes will be included (except protected shells/system processes). Unsaved work may be lost.",
+                "Kill Process Tree & Delete",
+                danger: true,
+                detail: detail);
+            Window? owner = Window.GetWindow(this);
+            if (owner is not null) confirm.Owner = owner;
+            if (confirm.ShowDialog() != true) return false;
+        }
+
+        viewModel.StatusText = "Suspending and terminating locking process tree(s)...";
+        OperationOutcome killOutcome = await _handleCloser.TerminateProcessTreeAsync(killable, path);
+        if (killOutcome.RequiresRestartAsAdmin)
+        {
+            await HandleRestartAsAdminRequiredAsync(killOutcome.Message);
+            return false;
+        }
+        ShowToast(killOutcome.Message, killOutcome.Success ? StatusKind.Success : StatusKind.Warning);
+
+        await Task.Delay(250);
+        viewModel.StatusText = "Deleting target after process-tree termination...";
+        OperationOutcome deleteOutcome = await DeleteWithSettingsAsync(path);
+        if (deleteOutcome.Success)
+        {
+            HandleTargetRemoved(deleteOutcome.Message);
+            return true;
+        }
+
+        if (deleteOutcome.IsProtectedSystemPathBlocked)
+        {
+            ShowToast(deleteOutcome.Message, StatusKind.Error);
+            return false;
+        }
+
+        if (IsSharingViolationOutcome(deleteOutcome))
+        {
+            await TryEscalateSharingViolationAsync(path, deleteOutcome.Message);
+            return false;
+        }
+
+        viewModel.StatusText = deleteOutcome.Message;
+        ShowToast(deleteOutcome.Message, StatusKind.Error);
+
+        if (!CriticalProcessGuard.IsProtectedSystemPath(path))
+        {
+            await PromptScheduleRebootDeleteAsync(path, "Still locked after process-tree termination");
+        }
+
+        return false;
+    }
+
     private async void ScheduleReboot_Click(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not MainViewModel viewModel)
-        {
-            return;
-        }
-
-        string path = viewModel.TargetPath;
-
-        if (!PathExists(path))
-        {
-            ShowToast("Choose an existing file or folder first.", StatusKind.Warning);
-            return;
-        }
-
-        var confirm = new ConfirmDialog(
-            "Delete on next reboot",
-            "Windows will delete the target during the next boot using MoveFileEx(MOVEFILE_DELAY_UNTIL_REBOOT). " +
-            "This is the recommended option for files locked by drivers or the kernel.",
-            "Schedule deletion",
-            danger: true,
-            detail: path);
-
-        Window? owner = Window.GetWindow(this);
-        if (owner is not null)
-        {
-            confirm.Owner = owner;
-        }
-
-        if (confirm.ShowDialog() != true)
-        {
-            return;
-        }
-
-        viewModel.IsBusy = true;
-
-        try
-        {
-            viewModel.StatusText = "Scheduling deletion on the next reboot...";
-            OperationOutcome outcome = await Task.Run(() => FileOperations.ScheduleDeleteOnReboot(path));
-            ShowToast(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
-        }
-        finally
-        {
-            viewModel.IsBusy = false;
-        }
-    }
-
-    // ------------------------------------------------------------------ report export
-
-    private void CopyLockReport_Click(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is not MainViewModel viewModel || viewModel.LastResult is not ScanResult result)
-        {
-            ShowToast("Run a lock scan first.", StatusKind.Warning);
-            return;
-        }
-
-        try
-        {
-            string report = DiagnosticReportService.BuildDeleteFixTextReport(
-                result,
-                viewModel.TargetPath,
-                viewModel.IsAdmin,
-                viewModel.PrivilegeText);
-
-            Clipboard.SetText(report);
-            ShowToast("Lock diagnostic report copied to clipboard.", StatusKind.Success);
-        }
-        catch (Exception ex)
-        {
-            ShowToast("Could not copy the report: " + ex.Message, StatusKind.Error);
-        }
-    }
-
-    private async void ExportLockReport_Click(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is not MainViewModel viewModel || viewModel.LastResult is not ScanResult result)
-        {
-            ShowToast("Run a lock scan first.", StatusKind.Warning);
-            return;
-        }
-
-        string target = string.IsNullOrWhiteSpace(viewModel.TargetPath)
-            ? result.TargetPath
-            : viewModel.TargetPath;
-
-        var dialog = new Microsoft.Win32.SaveFileDialog
-        {
-            Title = "Export DeleteFix Diagnostic Report",
-            Filter = "Text Report (*.txt)|*.txt|JSON Report (*.json)|*.json",
-            DefaultExt = ".txt",
-            AddExtension = true,
-            FileName = DiagnosticReportService.BuildSuggestedFileName("CoreFixKit_DeleteFix", target, "txt")
-        };
-
-        if (dialog.ShowDialog(Window.GetWindow(this)) != true)
-        {
-            return;
-        }
-
-        try
-        {
-            string content = Path.GetExtension(dialog.FileName).Equals(".json", StringComparison.OrdinalIgnoreCase)
-                ? DiagnosticReportService.BuildDeleteFixJsonReport(result, target, viewModel.IsAdmin, viewModel.PrivilegeText)
-                : DiagnosticReportService.BuildDeleteFixTextReport(result, target, viewModel.IsAdmin, viewModel.PrivilegeText);
-
-            await File.WriteAllTextAsync(dialog.FileName, content, new UTF8Encoding(false));
-            ShowToast($"Report saved: {Path.GetFileName(dialog.FileName)}", StatusKind.Success);
-        }
-        catch (Exception ex)
-        {
-            ShowToast("Could not save the report: " + ex.Message, StatusKind.Error);
-        }
+        if (DataContext is not MainViewModel viewModel) return;
+        await PromptScheduleRebootDeleteAsync(viewModel.TargetPath, null);
     }
 
     // ------------------------------------------------------------------ page 1 delete
 
     private async void HomeDeleteNow_Click(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not MainViewModel viewModel)
-        {
-            return;
-        }
-
+        if (DataContext is not MainViewModel viewModel) return;
         await DeleteTargetAsync(permanent: false, askConfirmation: !viewModel.Settings.SendToRecycleBin);
     }
 
@@ -841,23 +761,23 @@ public partial class DeleteFixView : UserControl
 
     private async Task<bool> DeleteTargetAsync(bool permanent, bool askConfirmation)
     {
-        if (DataContext is not MainViewModel viewModel)
-        {
-            return false;
-        }
-
+        if (DataContext is not MainViewModel viewModel) return false;
         string path = viewModel.TargetPath;
-
         if (!PathExists(path))
         {
             ShowToast("The target no longer exists.", StatusKind.Warning);
             return false;
         }
 
+        if (CriticalProcessGuard.IsProtectedSystemPath(path))
+        {
+            ShowToast("Protected Windows OS path cannot be deleted or scheduled for boot deletion", StatusKind.Error);
+            return false;
+        }
+
         if (askConfirmation)
         {
             bool destructive = permanent || !viewModel.Settings.SendToRecycleBin;
-
             var confirm = new ConfirmDialog(
                 permanent ? "Permanently delete target" : "Delete target",
                 permanent
@@ -868,32 +788,32 @@ public partial class DeleteFixView : UserControl
                 destructive ? "Delete permanently" : "Move to Recycle Bin",
                 danger: destructive,
                 detail: path);
-
             Window? owner = Window.GetWindow(this);
-            if (owner is not null)
-            {
-                confirm.Owner = owner;
-            }
-
-            if (confirm.ShowDialog() != true)
-            {
-                return false;
-            }
+            if (owner is not null) confirm.Owner = owner;
+            if (confirm.ShowDialog() != true) return false;
         }
 
         bool wasBusy = viewModel.IsBusy;
         viewModel.IsBusy = true;
-
         try
         {
             viewModel.StatusText = permanent ? "Deleting the target permanently..." : "Deleting the target...";
-
             OperationOutcome outcome = permanent
                 ? await FileOperations.ForceDeletePermanentAsync(path)
                 : await DeleteWithSettingsAsync(path);
 
             if (!outcome.Success)
             {
+                if (outcome.IsProtectedSystemPathBlocked)
+                {
+                    ShowToast(outcome.Message, StatusKind.Error);
+                    return false;
+                }
+                if (IsSharingViolationOutcome(outcome))
+                {
+                    await TryEscalateSharingViolationAsync(path, outcome.Message);
+                    return false;
+                }
                 ShowToast(outcome.Message, StatusKind.Error);
                 return false;
             }
@@ -903,6 +823,11 @@ public partial class DeleteFixView : UserControl
         }
         catch (Exception ex)
         {
+            if (FileOperations.IsSharingViolation(ex))
+            {
+                await TryEscalateSharingViolationAsync(path, ex.Message);
+                return false;
+            }
             ShowToast("Delete failed: " + ex.Message, StatusKind.Error);
             return false;
         }
@@ -912,17 +837,82 @@ public partial class DeleteFixView : UserControl
         }
     }
 
-    private Task<OperationOutcome> DeleteWithSettingsAsync(string path)
-        => DataContext is MainViewModel { Settings.SendToRecycleBin: true }
-            ? FileOperations.MoveToRecycleBinAsync(path)
-            : FileOperations.ForceDeletePermanentAsync(path);
+    private async Task<OperationOutcome> DeleteWithSettingsAsync(string path)
+    {
+        if (CriticalProcessGuard.IsProtectedSystemPath(path))
+        {
+            return new OperationOutcome
+            {
+                Success = false,
+                Message = "Protected Windows OS path cannot be deleted or scheduled for boot deletion",
+                IsProtectedSystemPathBlocked = true
+            };
+        }
+
+        return DataContext is MainViewModel { Settings.SendToRecycleBin: true }
+            ? await FileOperations.MoveToRecycleBinAsync(path)
+            : await FileOperations.ForceDeletePermanentAsync(path);
+    }
+
+    private static bool IsSharingViolationOutcome(OperationOutcome outcome)
+    {
+        if (outcome.Success) return false;
+        string m = outcome.Message ?? string.Empty;
+        return m.Contains("in use", StringComparison.OrdinalIgnoreCase)
+            || m.Contains("open in another program", StringComparison.OrdinalIgnoreCase)
+            || m.Contains("sharing", StringComparison.OrdinalIgnoreCase)
+            || m.Contains("ERROR_SHARING_VIOLATION", StringComparison.OrdinalIgnoreCase)
+            || m.Contains("Win32 32", StringComparison.OrdinalIgnoreCase)
+            || m.Contains("0x80070020", StringComparison.OrdinalIgnoreCase)
+            || m.Contains("0x80070021", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsSharingViolationOutcomeSafe(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return false;
+        return message.Contains("sharing", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("in use", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("open in another program", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task<bool> TryEscalateSharingViolationAsync(string path, string reason)
+    {
+        if (DataContext is not MainViewModel viewModel) return false;
+
+        ShowToast("Sharing violation detected. Running deep lock scan...", StatusKind.Warning);
+        viewModel.StatusText = "Open in another program / sharing violation detected. Re-scanning locks...";
+        viewModel.SetRequiresProcessTreeMode(true);
+
+        await ScanPathAsync(path);
+
+        if (!PathExists(path))
+        {
+            HandleTargetRemoved("The target was removed during escalation.");
+            return true;
+        }
+
+        viewModel.SetRequiresProcessTreeMode(true);
+
+        if (viewModel.HasLocks)
+        {
+            await GoToAsync(AppPage.Results);
+            ShowToast("Locks detected. Use 'Kill Process Tree & Delete' to release and remove the target.", StatusKind.Warning);
+            return false;
+        }
+
+        ApplyOrbState(
+            OrbVisualState.Warning,
+            "Open in another program",
+            "A kernel/protected process may be hiding its handle. Use 'Kill Process Tree & Delete' or schedule a reboot delete.");
+        viewModel.StatusText = "Open in another program: no visible lock owner. Kill Process Tree & Delete or Schedule Reboot Delete may be required.";
+        await GoToAsync(AppPage.Home);
+        ShowToast("Sharing violation persists with no visible owner. Try Schedule Reboot Delete.", StatusKind.Warning);
+        return false;
+    }
 
     private void HandleTargetRemoved(string message)
     {
-        if (DataContext is not MainViewModel viewModel)
-        {
-            return;
-        }
+        if (DataContext is not MainViewModel viewModel) return;
 
         viewModel.ClearLocks();
         viewModel.SelectedLock = null;
@@ -943,19 +933,13 @@ public partial class DeleteFixView : UserControl
 
     private void CopyPath_Click(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not MainViewModel viewModel)
-        {
-            return;
-        }
-
+        if (DataContext is not MainViewModel viewModel) return;
         string? path = viewModel.SelectedLock?.ExecutablePath;
-
         if (string.IsNullOrWhiteSpace(path))
         {
             ShowToast("The executable path is unavailable for this process.", StatusKind.Warning);
             return;
         }
-
         try
         {
             Clipboard.SetText(path);
@@ -967,80 +951,170 @@ public partial class DeleteFixView : UserControl
         }
     }
 
-    private async void CloseHandle_Click(object sender, RoutedEventArgs e)
+    private async void ContextualAction_Click(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not MainViewModel viewModel)
-        {
-            return;
-        }
-
+        if (DataContext is not MainViewModel viewModel) return;
         LockedProcessInfo? selected = viewModel.SelectedLock;
+        if (selected is null) return;
 
-        if (selected is null)
+        bool treeMode = viewModel.RequiresProcessTreeMode || selected.RequiresProcessTreeKill;
+        if (treeMode)
         {
-            return;
+            await RunInspectorTreeKillAndDeleteAsync(selected);
         }
+        else
+        {
+            await RunInspectorUnlockAsync(selected);
+        }
+    }
+
+    private async Task RunInspectorUnlockAsync(LockedProcessInfo selected)
+    {
+        if (DataContext is not MainViewModel viewModel) return;
 
         if (selected.IsProtected)
         {
-            ShowToast("Closing handles of a critical system process is blocked.", StatusKind.Warning);
+            ShowToast("Actions on a protected critical process are blocked.", StatusKind.Warning);
             return;
         }
 
         if (selected.SourceHandles.Count == 0)
         {
             string message = selected.LoadedModuleDetected
-                ? "Only a Loaded Module (DLL/EXE) lock was detected. Memory-mapped modules cannot be closed with DuplicateHandle. " +
-                  "Use Kill Process or Schedule Delete on Reboot instead."
+                ? "Only a Loaded Module (DLL/EXE) lock was detected. Memory-mapped modules require process-tree termination."
                 : selected.CwdDetected
-                    ? "Only a Working Directory (CWD) lock was detected. A process working directory cannot be closed as a handle. " +
-                      "Close the process or change its working directory."
-                    : "No NT file handle was captured for this process. Rescan the target and make sure the deep scan completes.";
-
+                    ? "Only a Working Directory (CWD) lock was detected. Use Kill Process Tree & Delete."
+                    : "No NT file handle was captured for this process.";
             ShowInformation("No closable file handle", message);
+            viewModel.SetRequiresProcessTreeMode(true);
             return;
         }
 
         var confirm = new ConfirmDialog(
-            "Close file handles without killing",
-            $"Close {selected.SourceHandles.Count} captured file handle(s) inside {selected.DisplayName} " +
-            $"(PID {selected.ProcessId})? The process keeps running, but it may crash or lose data if it is actively using the file.",
-            "Close handles",
+            "Unlock handle(s) and delete",
+            $"Close {selected.SourceHandles.Count} captured file handle(s) inside {selected.DisplayName} (PID {selected.ProcessId}) and retry deletion?",
+            "Unlock & Delete",
             danger: false,
             detail: string.Join(Environment.NewLine, selected.LockedFiles.Take(8)));
-
         Window? owner = Window.GetWindow(this);
-        if (owner is not null)
-        {
-            confirm.Owner = owner;
-        }
+        if (owner is not null) confirm.Owner = owner;
+        if (confirm.ShowDialog() != true) return;
 
-        if (confirm.ShowDialog() != true)
+        string path = viewModel.TargetPath;
+        viewModel.IsBusy = true;
+        try
         {
+            viewModel.StatusText = "Closing captured file handles...";
+            OperationOutcome closeOutcome = await _handleCloser.CloseSpecificHandlesAsync(selected);
+            ShowToast(closeOutcome.Message, closeOutcome.Success ? StatusKind.Success : StatusKind.Warning);
+
+            if (!closeOutcome.Success)
+            {
+                viewModel.SetRequiresProcessTreeMode(true);
+                await RunInspectorTreeKillAndDeleteAsync(selected);
+                return;
+            }
+
+            await Task.Delay(220);
+            OperationOutcome deleteOutcome = await DeleteWithSettingsAsync(path);
+            if (deleteOutcome.Success)
+            {
+                HandleTargetRemoved(deleteOutcome.Message);
+                return;
+            }
+
+            if (IsSharingViolationOutcome(deleteOutcome))
+            {
+                viewModel.SetRequiresProcessTreeMode(true);
+                await RunInspectorTreeKillAndDeleteAsync(selected);
+                return;
+            }
+
+            ShowToast(deleteOutcome.Message, StatusKind.Error);
+            await ScanPathAsync(path);
+        }
+        finally
+        {
+            viewModel.IsBusy = false;
+        }
+    }
+
+    private async Task RunInspectorTreeKillAndDeleteAsync(LockedProcessInfo selected)
+    {
+        if (DataContext is not MainViewModel viewModel) return;
+        string path = viewModel.TargetPath;
+
+        if (selected.IsProtected)
+        {
+            ShowToast("Terminating a protected critical process is blocked.", StatusKind.Warning);
             return;
         }
 
-        await RunInspectorActionAsync(
-            "Closing captured file handles...",
-            () => _handleCloser.CloseSpecificHandlesAsync(selected));
+        var confirm = new ConfirmDialog(
+            "Kill process tree and delete",
+            $"Suspend and terminate the full process tree for {selected.DisplayName} (PID {selected.ProcessId}) and delete the target?",
+            "Kill Process Tree & Delete",
+            danger: true,
+            detail: selected.ExecutablePath ?? selected.ProcessName);
+        Window? owner = Window.GetWindow(this);
+        if (owner is not null) confirm.Owner = owner;
+        if (confirm.ShowDialog() != true) return;
+
+        viewModel.IsBusy = true;
+        try
+        {
+            viewModel.StatusText = "Suspending and terminating process tree...";
+            OperationOutcome killOutcome = await _handleCloser.TerminateProcessTreeAsync(selected, path);
+            if (killOutcome.RequiresRestartAsAdmin)
+            {
+                await HandleRestartAsAdminRequiredAsync(killOutcome.Message);
+                return;
+            }
+            ShowToast(killOutcome.Message, killOutcome.Success ? StatusKind.Success : StatusKind.Warning);
+
+            await Task.Delay(250);
+            OperationOutcome deleteOutcome = await DeleteWithSettingsAsync(path);
+            if (deleteOutcome.Success)
+            {
+                HandleTargetRemoved(deleteOutcome.Message);
+                return;
+            }
+
+            if (deleteOutcome.IsProtectedSystemPathBlocked)
+            {
+                ShowToast(deleteOutcome.Message, StatusKind.Error);
+                return;
+            }
+
+            if (IsSharingViolationOutcome(deleteOutcome))
+            {
+                await TryEscalateSharingViolationAsync(path, deleteOutcome.Message);
+                return;
+            }
+
+            ShowToast(deleteOutcome.Message, StatusKind.Error);
+            if (!CriticalProcessGuard.IsProtectedSystemPath(path))
+            {
+                await PromptScheduleRebootDeleteAsync(path, "Still locked after process-tree termination");
+            }
+            await ScanPathAsync(path);
+        }
+        finally
+        {
+            viewModel.IsBusy = false;
+        }
     }
 
     private async void StopService_Click(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not MainViewModel viewModel)
-        {
-            return;
-        }
-
+        if (DataContext is not MainViewModel viewModel) return;
         LockedProcessInfo? selected = viewModel.SelectedLock;
         ServiceInfo? service = selected?.SingleStoppableService;
-
         if (selected is null || service is null)
         {
             ShowToast("No single stoppable service is attributed to this process.", StatusKind.Warning);
             return;
         }
-
         if (selected.IsCriticalSystemProcess)
         {
             ShowToast("Service actions on a critical OS process host are blocked.", StatusKind.Warning);
@@ -1049,96 +1123,31 @@ public partial class DeleteFixView : UserControl
 
         var confirm = new ConfirmDialog(
             "Stop Windows service",
-            $"Stop \"{service.Label}\" hosted by {selected.DisplayName} (PID {selected.ProcessId})? " +
-            "The Service Control Manager will send SERVICE_CONTROL_STOP. Dependent services and applications may stop working until it is started again.",
+            $"Stop \"{service.Label}\" hosted by {selected.DisplayName} (PID {selected.ProcessId})?",
             "Stop service",
             danger: true,
             detail: service.Name);
-
         Window? owner = Window.GetWindow(this);
-        if (owner is not null)
-        {
-            confirm.Owner = owner;
-        }
-
-        if (confirm.ShowDialog() != true)
-        {
-            return;
-        }
+        if (owner is not null) confirm.Owner = owner;
+        if (confirm.ShowDialog() != true) return;
 
         await RunInspectorActionAsync(
             $"Stopping Windows service {service.Name}...",
             () => _handleCloser.StopServiceAsync(selected, service));
     }
 
-    private async void KillProcess_Click(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is not MainViewModel viewModel)
-        {
-            return;
-        }
-
-        LockedProcessInfo? selected = viewModel.SelectedLock;
-
-        if (selected is null)
-        {
-            return;
-        }
-
-        if (selected.IsProtected)
-        {
-            ShowToast("Terminating a critical process is blocked to prevent a BSOD.", StatusKind.Warning);
-            return;
-        }
-
-        if (viewModel.Settings.ConfirmBeforeKill)
-        {
-            var confirm = new ConfirmDialog(
-                "Terminate locking process",
-                $"{selected.DisplayName} (PID {selected.ProcessId}) will be terminated. " +
-                "Any unsaved work in that application will be lost.",
-                "Kill process",
-                danger: true,
-                detail: selected.WindowTitle);
-
-            Window? owner = Window.GetWindow(this);
-            if (owner is not null)
-            {
-                confirm.Owner = owner;
-            }
-
-            if (confirm.ShowDialog() != true)
-            {
-                return;
-            }
-        }
-
-        await RunInspectorActionAsync(
-            $"Terminating {selected.DisplayName}...",
-            () => _handleCloser.TerminateProcessAsync(selected));
-    }
-
     private void OpenLocation_Click(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not MainViewModel viewModel)
-        {
-            return;
-        }
-
+        if (DataContext is not MainViewModel viewModel) return;
         string? path = viewModel.SelectedLock?.ExecutablePath;
-
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
             ShowToast("The executable path is unavailable for this process.", StatusKind.Warning);
             return;
         }
-
         try
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"")
-            {
-                UseShellExecute = true
-            });
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
         }
         catch (Exception ex)
         {
@@ -1148,22 +1157,13 @@ public partial class DeleteFixView : UserControl
 
     private async Task RunInspectorActionAsync(string busyText, Func<Task<OperationOutcome>> operation)
     {
-        if (DataContext is not MainViewModel viewModel)
-        {
-            return;
-        }
-
-        if (viewModel.IsBusy)
-        {
-            return;
-        }
+        if (DataContext is not MainViewModel viewModel) return;
+        if (viewModel.IsBusy) return;
 
         string path = viewModel.TargetPath;
         viewModel.IsBusy = true;
         viewModel.StatusText = busyText;
-
         OperationOutcome outcome;
-
         try
         {
             outcome = await operation();
@@ -1174,7 +1174,6 @@ public partial class DeleteFixView : UserControl
             ShowToast("Action failed: " + ex.Message, StatusKind.Error);
             return;
         }
-
         viewModel.IsBusy = false;
         ShowToast(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
 
@@ -1189,41 +1188,353 @@ public partial class DeleteFixView : UserControl
 
     private void ShowToast(string message, StatusKind kind)
     {
-        if (string.IsNullOrWhiteSpace(message))
-        {
-            return;
-        }
-
+        if (string.IsNullOrWhiteSpace(message)) return;
         ToastRequested?.Invoke(message, kind);
     }
 
     private void ShowInformation(string title, string message)
     {
         Window? owner = Window.GetWindow(this);
-
         if (owner is null)
         {
             MessageBox.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-
         MessageBox.Show(owner, message, title, MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private static bool PathExists(string? path)
     {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return false;
-        }
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        try { return File.Exists(path) || Directory.Exists(path); }
+        catch { return false; }
+    }
 
+    private async Task<bool> TryHandleExplorerOnlyLocksAsync(string targetPath, System.Collections.Generic.List<LockedProcessInfo> locks)
+    {
+        if (locks is null || locks.Count == 0) return false;
+
+        var explorerLocks = locks.Where(l => string.Equals(CriticalProcessGuard.NormalizeBareName(l.ProcessName), "explorer", StringComparison.OrdinalIgnoreCase)
+                                          || string.Equals(CriticalProcessGuard.NormalizeBareName(l.DisplayName), "explorer", StringComparison.OrdinalIgnoreCase)
+                                          || string.Equals(CriticalProcessGuard.NormalizeBareName(Path.GetFileName(l.ExecutablePath)), "explorer", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        // Only special-handle when explorer is the direct lock owner set; never kill explorer.exe.
+        if (explorerLocks.Count == 0) return false;
+        if (explorerLocks.Count != locks.Count) return false;
+
+        // If locks are module/CWD/running-exe style that require process tree, we still must not kill explorer; try to close windows.
         try
         {
-            return File.Exists(path) || Directory.Exists(path);
+            int closed = CloseExplorerWindowsForPath(targetPath);
+            if (closed > 0)
+            {
+                ShowToast($"Closed {closed} Explorer window(s) holding the target path. Retrying deletion...", StatusKind.Info);
+                await Task.Delay(350);
+                return true;
+            }
         }
         catch
         {
-            return false;
+            // fall through
         }
+
+        ShowToast("explorer.exe holds a direct lock on this path. Close the matching Explorer/preview window manually (explorer.exe will not be terminated).", StatusKind.Warning);
+        return false;
+    }
+
+    private static int CloseExplorerWindowsForPath(string targetPath)
+    {
+        int closed = 0;
+        string targetFull = NormalizeComparePath(targetPath);
+        bool targetIsDir = Directory.Exists(targetPath);
+
+        try
+        {
+            Type? shellType = Type.GetTypeFromProgID("Shell.Application");
+            if (shellType is null) return 0;
+            dynamic? shell = Activator.CreateInstance(shellType);
+            if (shell is null) return 0;
+            try
+            {
+                dynamic windows = shell.Windows();
+                int count = 0;
+                try { count = (int)windows.Count; } catch { count = 0; }
+                for (int i = count - 1; i >= 0; i--)
+                {
+                    try
+                    {
+                        dynamic w = windows.Item(i);
+                        string? location = null;
+                        try { location = Convert.ToString(w.LocationURL); } catch { location = null; }
+                        try { if (string.IsNullOrWhiteSpace(location)) location = Convert.ToString(w.LocationName); } catch { }
+
+                        string? path = null;
+                        if (!string.IsNullOrWhiteSpace(location))
+                        {
+                            if (Uri.TryCreate(location, UriKind.Absolute, out Uri? uri) && uri.IsFile)
+                                path = uri.LocalPath;
+                            else
+                                path = location;
+                        }
+
+                        if (string.IsNullOrWhiteSpace(path)) continue;
+                        string norm = NormalizeComparePath(path);
+
+                        bool match = string.Equals(norm, targetFull, StringComparison.OrdinalIgnoreCase);
+                        if (!match && targetIsDir)
+                        {
+                            // If an Explorer window is open inside the target folder, closing helps release folder locks.
+                            match = norm.StartsWith(targetFull.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
+                        }
+                        if (!match && !targetIsDir)
+                        {
+                            // Folder containing the file
+                            string? dir = Path.GetDirectoryName(targetFull);
+                            if (!string.IsNullOrWhiteSpace(dir))
+                                match = string.Equals(norm, NormalizeComparePath(dir), StringComparison.OrdinalIgnoreCase);
+                        }
+
+                        if (match)
+                        {
+                            try { w.Quit(); closed++; } catch { }
+                        }
+                    }
+                    catch { }
+                }
+            }
+            finally
+            {
+                try { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shell); } catch { }
+            }
+        }
+        catch
+        {
+            // ignore
+        }
+
+        return closed;
+    }
+
+    private static string NormalizeComparePath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+        try { return Path.GetFullPath(path.Trim().Trim('"')).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar); }
+        catch { return path.Trim().Trim('"').TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar); }
+    }
+
+    private Task HandleRestartAsAdminRequiredAsync(string? message)
+    {
+        string text = string.IsNullOrWhiteSpace(message)
+            ? "Administrator privileges are required to terminate this elevated/system-session process"
+            : message!;
+
+        var dialog = new ConfirmDialog(
+            "Administrator privileges required",
+            text,
+            "Restart as Admin",
+            danger: true,
+            detail: "This action requires elevation (UAC). Restart CoreFixKit as Administrator to continue.");
+        Window? owner = Window.GetWindow(this);
+        if (owner is not null) dialog.Owner = owner;
+        if (dialog.ShowDialog() == true)
+        {
+            RestartAsAdministrator();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private void RestartAsAdministrator()
+    {
+        try
+        {
+            string? exePath = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exePath))
+            {
+                exePath = Process.GetCurrentProcess().MainModule?.FileName;
+            }
+            if (string.IsNullOrWhiteSpace(exePath)) return;
+
+            string args = string.Empty;
+            try
+            {
+                string[] cmd = Environment.GetCommandLineArgs();
+                if (cmd.Length > 1)
+                {
+                    args = string.Join(" ", cmd.Skip(1).Select(a => a.Contains(' ') ? "\"" + a + "\"" : a));
+                }
+            }
+            catch { }
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = exePath,
+                Arguments = args,
+                UseShellExecute = true,
+                Verb = "runas",
+                WorkingDirectory = Environment.CurrentDirectory
+            };
+            Process.Start(psi);
+
+            try { Window.GetWindow(this)?.Close(); } catch { }
+            try { Application.Current?.Shutdown(); } catch { }
+        }
+        catch
+        {
+            ShowToast("Restart as Administrator was cancelled or failed.", StatusKind.Warning);
+        }
+    }
+
+    private async Task PromptScheduleRebootDeleteAsync(string path, string? reason)
+    {
+        if (DataContext is not MainViewModel viewModel) return;
+
+        if (string.IsNullOrWhiteSpace(path) || !PathExists(path))
+        {
+            ShowToast("Choose an existing file or folder first.", StatusKind.Warning);
+            return;
+        }
+
+        if (CriticalProcessGuard.IsProtectedSystemPath(path))
+        {
+            ShowToast("Protected Windows OS path cannot be deleted or scheduled for boot deletion", StatusKind.Error);
+            return;
+        }
+
+        // Stage 1: 15s cooldown confirmation
+        bool stage1 = ShowRebootDeleteStage1(path, reason);
+        if (!stage1) return;
+
+        // Stage 2: high-severity warning
+        bool stage2 = ShowRebootDeleteStage2(path);
+        if (!stage2) return;
+
+        viewModel.IsBusy = true;
+        try
+        {
+            viewModel.StatusText = "Scheduling deletion on the next reboot...";
+            OperationOutcome outcome = await Task.Run(() => FileOperations.ScheduleDeleteOnReboot(path));
+            if (outcome.IsProtectedSystemPathBlocked)
+            {
+                ShowToast(outcome.Message, StatusKind.Error);
+                return;
+            }
+            ShowToast(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
+        }
+        finally
+        {
+            viewModel.IsBusy = false;
+        }
+    }
+
+    private bool ShowRebootDeleteStage1(string path, string? reason)
+    {
+        var window = new Window
+        {
+            Title = "Schedule Reboot Delete",
+            Width = 460,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false
+        };
+        Window? owner = Window.GetWindow(this);
+        if (owner is not null) window.Owner = owner;
+
+        var root = new StackPanel { Margin = new Thickness(18) };
+        root.Children.Add(new TextBlock { Text = "Schedule deletion on next reboot", FontSize = 16, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
+
+        string msg = "This will schedule the target for deletion via PendingFileRenameOperations (MoveFileEx with MOVEFILE_DELAY_UNTIL_REBOOT).\n\n" +
+                     "Windows will attempt to erase this path during early boot, before most applications and services start.";
+        if (!string.IsNullOrWhiteSpace(reason))
+            msg = reason + "\n\n" + msg;
+        root.Children.Add(new TextBlock { Text = msg, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
+        root.Children.Add(new TextBlock { Text = path, TextWrapping = TextWrapping.Wrap, Opacity = 0.8, Margin = new Thickness(0, 0, 0, 14) });
+
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var cancel = new Button { Content = "Cancel", MinWidth = 90, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
+        var confirm = new Button { Content = "Yes, Continue (15s)", MinWidth = 170, IsEnabled = false, IsDefault = false };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(confirm);
+        root.Children.Add(buttons);
+        window.Content = root;
+
+        bool result = false;
+        cancel.Click += (_, _) => { result = false; window.DialogResult = false; };
+        confirm.Click += (_, _) => { if (confirm.IsEnabled) { result = true; window.DialogResult = true; } };
+
+        int remaining = 15;
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        timer.Tick += (_, _) =>
+        {
+            remaining--;
+            if (remaining <= 0)
+            {
+                timer.Stop();
+                confirm.Content = "Yes, Continue";
+                confirm.IsEnabled = true;
+            }
+            else
+            {
+                confirm.Content = $"Yes, Continue ({remaining}s)";
+            }
+        };
+        window.Loaded += (_, _) => timer.Start();
+        window.Closed += (_, _) => timer.Stop();
+
+        window.ShowDialog();
+        return result;
+    }
+
+    private bool ShowRebootDeleteStage2(string path)
+    {
+        var window = new Window
+        {
+            Title = "HIGH-SEVERITY WARNING: Reboot Delete",
+            Width = 500,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false
+        };
+        Window? owner = Window.GetWindow(this);
+        if (owner is not null) window.Owner = owner;
+
+        var root = new StackPanel { Margin = new Thickness(18) };
+        root.Children.Add(new TextBlock
+        {
+            Text = "Final warning before scheduling boot-time deletion",
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brushes.DarkRed,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 10)
+        });
+
+        string warning =
+            "Scheduling this path for boot-time deletion can:\n" +
+            "• Break application uninstallers or updaters that expect these files to exist.\n" +
+            "• Remove critical system or application components if misused.\n" +
+            "• Cause severe Windows boot issues or application failures if the wrong target is scheduled.\n\n" +
+            "Only continue if you understand the risk and have verified the target is a valid non-OS user/app path.";
+        root.Children.Add(new TextBlock { Text = warning, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
+        root.Children.Add(new TextBlock { Text = "Target:", FontWeight = FontWeights.SemiBold });
+        root.Children.Add(new TextBlock { Text = path, TextWrapping = TextWrapping.Wrap, Opacity = 0.85, Margin = new Thickness(0, 2, 0, 14) });
+
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var cancel = new Button { Content = "Cancel", MinWidth = 90, Margin = new Thickness(0, 0, 8, 0), IsCancel = true, IsDefault = true };
+        var confirm = new Button { Content = "I Understand the Risk — Schedule Reboot Delete", MinWidth = 280 };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(confirm);
+        root.Children.Add(buttons);
+        window.Content = root;
+
+        bool result = false;
+        cancel.Click += (_, _) => { result = false; window.DialogResult = false; };
+        confirm.Click += (_, _) => { result = true; window.DialogResult = true; };
+
+        window.ShowDialog();
+        return result;
     }
 }

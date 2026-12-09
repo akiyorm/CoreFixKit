@@ -84,20 +84,32 @@ internal static class NativeMethods
     internal const uint PROCESS_VM_READ = 0x0010;
     internal const uint PROCESS_QUERY_INFORMATION_AND_VM_READ =
         PROCESS_QUERY_INFORMATION | PROCESS_VM_READ;
+    internal const uint PROCESS_SUSPEND_RESUME = 0x0800;
+    internal const uint SYNCHRONIZE = 0x00100000;
+    internal const uint INFINITE = 0xFFFFFFFF;
+    internal const uint WAIT_OBJECT_0 = 0x00000000;
+    internal const uint WAIT_TIMEOUT = 0x00000102;
 
     internal const uint TOKEN_ADJUST_PRIVILEGES = 0x0020;
+    internal const uint TOKEN_QUERY_SOURCE = 0x00000008;
     internal const uint SE_PRIVILEGE_ENABLED = 0x00000002;
 
     internal const int ERROR_INSUFFICIENT_BUFFER = 122;
     internal const int ERROR_PARTIAL_COPY = 299;
     internal const int ERROR_NOT_ALL_ASSIGNED = 1300;
+    internal const int ERROR_INVALID_PARAMETER = 87;
 
     internal const uint TH32CS_SNAPMODULE = 0x00000008;
     internal const uint TH32CS_SNAPMODULE32 = 0x00000010;
+    internal const uint TH32CS_SNAPPROCESS = 0x00000002;
+    internal const uint TH32CS_SNAPTHREAD = 0x00000004;
 
     internal const int ProcessBasicInformation = 0;
     internal const int ProcessWow64Information = 26;
     internal const int ProcessBreakOnTermination = 29;
+
+    internal const uint THREAD_SUSPEND_RESUME = 0x0002;
+    internal const uint THREAD_QUERY_INFORMATION = 0x0040;
 
     internal const uint SC_MANAGER_CONNECT = 0x0001;
     internal const uint SC_MANAGER_ENUMERATE_SERVICE = 0x0004;
@@ -426,6 +438,23 @@ internal static class NativeMethods
         public IntPtr InheritedFromUniqueProcessId;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    internal struct PROCESSENTRY32W
+    {
+        public uint dwSize;
+        public uint cntUsage;
+        public uint th32ProcessID;
+        public IntPtr th32DefaultHeapID;
+        public uint th32ModuleID;
+        public uint cntThreads;
+        public uint th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szExeFile;
+    }
+
     // ------------------------------------------------------------- service control
 
     [StructLayout(LayoutKind.Sequential)]
@@ -504,6 +533,36 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool Module32NextW(IntPtr hSnapshot, ref MODULEENTRY32W lpme);
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool Process32FirstW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool Process32NextW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetProcessTimes(
+        IntPtr hProcess,
+        out System.Runtime.InteropServices.ComTypes.FILETIME lpCreationTime,
+        out System.Runtime.InteropServices.ComTypes.FILETIME lpExitTime,
+        out System.Runtime.InteropServices.ComTypes.FILETIME lpKernelTime,
+        out System.Runtime.InteropServices.ComTypes.FILETIME lpUserTime);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);
+
+    [DllImport("ntdll.dll")]
+    internal static extern int NtSuspendProcess(IntPtr processHandle);
+
+    [DllImport("ntdll.dll")]
+    internal static extern int NtTerminateProcess(IntPtr processHandle, uint exitStatus);
+
     [DllImport("ntdll.dll")]
     internal static extern int NtQueryInformationProcess(
         IntPtr processHandle,
@@ -577,6 +636,47 @@ internal static class NativeMethods
 
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    // ------------------------------------------------------------- privileges / process helpers
+
+    internal static bool TryEnablePrivilege(string privilegeName)
+    {
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, out IntPtr token))
+        {
+            return false;
+        }
+
+        try
+        {
+            if (!LookupPrivilegeValueW(null, privilegeName, out LUID luid))
+            {
+                return false;
+            }
+
+            var privileges = new TOKEN_PRIVILEGES
+            {
+                PrivilegeCount = 1,
+                Luid = luid,
+                Attributes = SE_PRIVILEGE_ENABLED
+            };
+
+            if (!AdjustTokenPrivileges(token, false, ref privileges, Marshal.SizeOf<TOKEN_PRIVILEGES>(), IntPtr.Zero, IntPtr.Zero))
+            {
+                return false;
+            }
+
+            return Marshal.GetLastWin32Error() != ERROR_NOT_ALL_ASSIGNED;
+        }
+        finally
+        {
+            CloseHandle(token);
+        }
+    }
+
+    internal static bool TryEnableSeDebugPrivilege() => TryEnablePrivilege("SeDebugPrivilege");
+
+    internal static long FileTimeToLong(System.Runtime.InteropServices.ComTypes.FILETIME fileTime)
+        => ((long)fileTime.dwHighDateTime << 32) | (uint)fileTime.dwLowDateTime;
 
     // ------------------------------------------------------------- helpers
 
