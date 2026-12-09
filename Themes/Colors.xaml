@@ -5,18 +5,18 @@
     <!-- ============================================================
          DEFAULT DARK PALETTE
          ============================================================ -->
-    <Color x:Key="BgPrimaryColor">#0D0F12</Color>
-    <Color x:Key="BgCardColor">#15181E</Color>
-    <Color x:Key="BgCardHoverColor">#1C2028</Color>
-    <Color x:Key="BorderColor">#22262F</Color>
-    <Color x:Key="BorderStrongColor">#2E3440</Color>
-    <Color x:Key="WindowBorderColor">#242830</Color>
+    <Color x:Key="BgPrimaryColor">#0B0F17</Color>
+    <Color x:Key="BgCardColor">#121826</Color>
+    <Color x:Key="BgCardHoverColor">#1D2638</Color>
+    <Color x:Key="BorderColor">#1E2633</Color>
+    <Color x:Key="BorderStrongColor">#2D3646</Color>
+    <Color x:Key="WindowBorderColor">#252C38</Color>
 
-    <Color x:Key="TextPrimaryColor">#F3F4F6</Color>
-    <Color x:Key="TextSecondaryColor">#8B92A0</Color>
+    <Color x:Key="TextPrimaryColor">#E8EDF6</Color>
+    <Color x:Key="TextSecondaryColor">#A3AFC4</Color>
     <Color x:Key="TextMutedColor">#5A606E</Color>
 
-    <Color x:Key="AccentBlueColor">#3B82F6</Color>
+    <Color x:Key="AccentBlueColor">#38BDF8</Color>
     <Color x:Key="AccentEmeraldColor">#10B981</Color>
     <Color x:Key="AccentAmberColor">#F59E0B</Color>
     <Color x:Key="AccentRoseColor">#EF4444</Color>
@@ -56,7 +56,7 @@
     <SolidColorBrush x:Key="AccentPurpleBrush" Color="{StaticResource AccentPurpleColor}" />
     <SolidColorBrush x:Key="AccentCyanBrush" Color="{StaticResource AccentCyanColor}" />
 
-    <SolidColorBrush x:Key="AccentBlueSoftBrush" Color="#263B82F6" />
+    <SolidColorBrush x:Key="AccentBlueSoftBrush" Color="#1F38BDF8" />
     <SolidColorBrush x:Key="AccentEmeraldSoftBrush" Color="#2610B981" />
     <SolidColorBrush x:Key="AccentAmberSoftBrush" Color="#26F59E0B" />
     <SolidColorBrush x:Key="AccentRoseSoftBrush" Color="#26EF4444" />

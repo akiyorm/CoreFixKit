@@ -65,6 +65,10 @@ internal static class NativeMethods
     internal const int CCH_RM_MAX_SVC_NAME = 63;
 
     internal const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    internal const uint MSGFLT_ALLOW = 1;
+    internal const uint WM_DROPFILES = 0x0233;
+    internal const uint WM_COPYDATA = 0x004A;
+    internal const uint WM_COPYGLOBALDATA = 0x0049;
 
     internal const uint PROCESS_VM_READ = 0x0010;
     internal const uint PROCESS_QUERY_INFORMATION_AND_VM_READ =
@@ -230,6 +234,23 @@ internal static class NativeMethods
 
     [DllImport("dwmapi.dll")]
     internal static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool ChangeWindowMessageFilterEx(IntPtr hwnd, uint message, uint action, IntPtr changeFilterStruct);
+
+    [DllImport("shell32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool DragAcceptFiles(IntPtr hwnd, [MarshalAs(UnmanagedType.Bool)] bool accept);
+
+    [DllImport("ole32.dll")]
+    internal static extern int RevokeDragDrop(IntPtr hwnd);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    internal static extern uint DragQueryFileW(IntPtr hDrop, uint index, StringBuilder fileName, int bufferLength);
+
+    [DllImport("shell32.dll")]
+    internal static extern void DragFinish(IntPtr hDrop);
 
     // ------------------------------------------------------------- ntdll
 

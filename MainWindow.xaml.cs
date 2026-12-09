@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Text;
 using WhyCantIDelete.Dialogs;
 using WhyCantIDelete.Interop;
 using WhyCantIDelete.Models;
@@ -46,6 +47,7 @@ public partial class MainWindow : Window
     private int _toastVersion;
     private DependencyAuditResult? _coreResult;
     private AppPage _previousPrimaryPage = AppPage.CoreFixLib;
+    private HwndSource? _hwndSource;
 
     public MainWindow()
     {
@@ -64,6 +66,8 @@ public partial class MainWindow : Window
 
         PageHome.Visibility = Visibility.Collapsed;
         PageCoreFix.Visibility = Visibility.Visible;
+        CoreIdleHero.Visibility = Visibility.Visible;
+        CoreResultsScroll.Visibility = Visibility.Collapsed;
         _viewModel.CurrentPage = AppPage.CoreFixLib;
 
         _orbCalmPulse = (Storyboard)FindResource("OrbCalmPulse");
@@ -81,6 +85,18 @@ public partial class MainWindow : Window
         try
         {
             IntPtr handle = new WindowInteropHelper(this).Handle;
+            _hwndSource = HwndSource.FromHwnd(handle);
+            _hwndSource?.AddHook(WindowMessageHook);
+            if (ProcessInspector.IsAdministrator)
+            {
+                // WPF's RegisterDragDrop OLE target is blocked by UIPI when
+                // Explorer (medium integrity) sends a drop to an elevated app.
+                NativeMethods.RevokeDragDrop(handle);
+                NativeMethods.ChangeWindowMessageFilterEx(handle, NativeMethods.WM_DROPFILES, NativeMethods.MSGFLT_ALLOW, IntPtr.Zero);
+                NativeMethods.ChangeWindowMessageFilterEx(handle, NativeMethods.WM_COPYDATA, NativeMethods.MSGFLT_ALLOW, IntPtr.Zero);
+                NativeMethods.ChangeWindowMessageFilterEx(handle, NativeMethods.WM_COPYGLOBALDATA, NativeMethods.MSGFLT_ALLOW, IntPtr.Zero);
+                NativeMethods.DragAcceptFiles(handle, true);
+            }
             int enabled = 1;
             int result = NativeMethods.DwmSetWindowAttribute(
                 handle,
@@ -133,6 +149,11 @@ public partial class MainWindow : Window
             _scanCts?.Cancel();
             _scanCts?.Dispose();
             _scanCts = null;
+            if (_hwndSource is not null)
+            {
+                _hwndSource.RemoveHook(WindowMessageHook);
+                _hwndSource = null;
+            }
         }
         catch
         {
@@ -164,6 +185,11 @@ public partial class MainWindow : Window
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape)
+        {
+            ResetDragOverlay();
+        }
+
         if (e.Key == Key.Escape)
         {
             if (_viewModel.IsSubPage)
@@ -310,7 +336,27 @@ public partial class MainWindow : Window
             ? (Brush)FindResource("AccentBlueBrush")
             : (Brush)FindResource("TextSecondaryBrush");
         AnimateGear(_viewModel.IsSettingsPage ? 45 : 0);
+        UpdateDropOverlayText();
         UpdatePrimaryDock();
+    }
+
+    private void UpdateDropOverlayText()
+    {
+        if (_viewModel.CurrentPage == AppPage.CoreFixLib)
+        {
+            DropOverlayHeadline.Text = "Drop to analyze binaries & runtimes";
+            DropOverlaySubtitle.Text = ".exe, .dll, or application folder";
+        }
+        else if (_viewModel.IsSettingsPage || _viewModel.CurrentPage == AppPage.Updates)
+        {
+            DropOverlayHeadline.Text = "Drop .exe to diagnose or file to unlock";
+            DropOverlaySubtitle.Text = "Automatically routes to CoreFixLib or DeleteFix";
+        }
+        else
+        {
+            DropOverlayHeadline.Text = "Drop to inspect locks";
+            DropOverlaySubtitle.Text = "File or folder";
+        }
     }
 
     private async void BackButton_Click(object sender, RoutedEventArgs e) => await GoBackAsync();
@@ -389,6 +435,59 @@ public partial class MainWindow : Window
         }
     }
 
+    private IntPtr WindowMessageHook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if ((uint)message != NativeMethods.WM_DROPFILES)
+        {
+            return IntPtr.Zero;
+        }
+
+        try
+        {
+            uint count = NativeMethods.DragQueryFileW(wParam, 0xFFFFFFFF, null!, 0);
+            if (count > 0)
+            {
+                var buffer = new StringBuilder(32768);
+                NativeMethods.DragQueryFileW(wParam, 0, buffer, buffer.Capacity);
+                ResetDragOverlay();
+                RouteDroppedPathAsync(buffer.ToString());
+            }
+        }
+        finally
+        {
+            NativeMethods.DragFinish(wParam);
+            handled = true;
+        }
+        return IntPtr.Zero;
+    }
+
+    private async void RouteDroppedPathAsync(string path)
+    {
+        if (!PathExists(path)) return;
+        if (_viewModel.IsSettingsPage || _viewModel.CurrentPage == AppPage.Updates)
+        {
+            string extension = Path.GetExtension(path);
+            if (extension.Equals(".exe", StringComparison.OrdinalIgnoreCase) || extension.Equals(".dll", StringComparison.OrdinalIgnoreCase))
+            {
+                await NavigateAsync(AppPage.CoreFixLib);
+                await AuditCoreAsync(path);
+            }
+            else
+            {
+                await NavigateAsync(AppPage.Home);
+                await ScanPathAsync(path);
+            }
+        }
+        else if (_viewModel.CurrentPage == AppPage.CoreFixLib)
+        {
+            await AuditCoreAsync(path);
+        }
+        else
+        {
+            await ScanPathAsync(path);
+        }
+    }
+
     // ------------------------------------------------------------------ drag and drop
 
     private void Window_DragEnter(object sender, DragEventArgs e) => UpdateDragState(e);
@@ -403,13 +502,19 @@ public partial class MainWindow : Window
 
         if (outside)
         {
-            DropOverlay.Visibility = Visibility.Collapsed;
+            ResetDragOverlay();
         }
     }
 
+    private void Window_MouseLeave(object sender, MouseEventArgs e) => ResetDragOverlay();
+
+    private void Window_Deactivated(object? sender, EventArgs e) => ResetDragOverlay();
+
+    private void ResetDragOverlay() => DropOverlay.Visibility = Visibility.Collapsed;
+
     private async void Window_Drop(object sender, DragEventArgs e)
     {
-        DropOverlay.Visibility = Visibility.Collapsed;
+        ResetDragOverlay();
 
         if (!e.Data.GetDataPresent(DataFormats.FileDrop))
         {
@@ -1423,6 +1528,8 @@ public partial class MainWindow : Window
             return;
         }
 
+        CoreIdleHero.Visibility = Visibility.Collapsed;
+        CoreResultsScroll.Visibility = Visibility.Visible;
         CoreStatusText.Text = "Parsing PE headers and walking imports...";
         CoreArchText.Text = "Scanning...";
         CoreTargetPath.Text = path;
@@ -1472,6 +1579,20 @@ public partial class MainWindow : Window
             CoreStatusText.Text = ex.Message;
             ShowToast("CoreFixLib audit failed: " + ex.Message, StatusKind.Error);
         }
+    }
+
+    private async void CoreReset_Click(object sender, RoutedEventArgs e)
+    {
+        _coreResult = null;
+        _viewModel.CoreExecutableCandidates.Clear();
+        CoreExecutableSelector.ItemsSource = _viewModel.CoreExecutableCandidates;
+        CoreExecutableSelector.Visibility = Visibility.Collapsed;
+        CoreFindings.ItemsSource = null;
+        CoreRuntimeList.ItemsSource = null;
+        CoreLaunchCard.Visibility = Visibility.Collapsed;
+        CoreIdleHero.Visibility = Visibility.Visible;
+        CoreResultsScroll.Visibility = Visibility.Collapsed;
+        await Task.CompletedTask;
     }
 
     private async void CoreLaunch_Click(object sender, RoutedEventArgs e)
