@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -752,6 +753,74 @@ public partial class DeleteFixView : UserControl
         finally
         {
             viewModel.IsBusy = false;
+        }
+    }
+
+    // ------------------------------------------------------------------ report export
+
+    private void CopyLockReport_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel viewModel || viewModel.LastResult is not ScanResult result)
+        {
+            ShowToast("Run a lock scan first.", StatusKind.Warning);
+            return;
+        }
+
+        try
+        {
+            string report = DiagnosticReportService.BuildDeleteFixTextReport(
+                result,
+                viewModel.TargetPath,
+                viewModel.IsAdmin,
+                viewModel.PrivilegeText);
+
+            Clipboard.SetText(report);
+            ShowToast("Lock diagnostic report copied to clipboard.", StatusKind.Success);
+        }
+        catch (Exception ex)
+        {
+            ShowToast("Could not copy the report: " + ex.Message, StatusKind.Error);
+        }
+    }
+
+    private async void ExportLockReport_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel viewModel || viewModel.LastResult is not ScanResult result)
+        {
+            ShowToast("Run a lock scan first.", StatusKind.Warning);
+            return;
+        }
+
+        string target = string.IsNullOrWhiteSpace(viewModel.TargetPath)
+            ? result.TargetPath
+            : viewModel.TargetPath;
+
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Export DeleteFix Diagnostic Report",
+            Filter = "Text Report (*.txt)|*.txt|JSON Report (*.json)|*.json",
+            DefaultExt = ".txt",
+            AddExtension = true,
+            FileName = DiagnosticReportService.BuildSuggestedFileName("CoreFixKit_DeleteFix", target, "txt")
+        };
+
+        if (dialog.ShowDialog(Window.GetWindow(this)) != true)
+        {
+            return;
+        }
+
+        try
+        {
+            string content = Path.GetExtension(dialog.FileName).Equals(".json", StringComparison.OrdinalIgnoreCase)
+                ? DiagnosticReportService.BuildDeleteFixJsonReport(result, target, viewModel.IsAdmin, viewModel.PrivilegeText)
+                : DiagnosticReportService.BuildDeleteFixTextReport(result, target, viewModel.IsAdmin, viewModel.PrivilegeText);
+
+            await File.WriteAllTextAsync(dialog.FileName, content, new UTF8Encoding(false));
+            ShowToast($"Report saved: {Path.GetFileName(dialog.FileName)}", StatusKind.Success);
+        }
+        catch (Exception ex)
+        {
+            ShowToast("Could not save the report: " + ex.Message, StatusKind.Error);
         }
     }
 

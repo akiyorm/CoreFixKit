@@ -139,6 +139,26 @@
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
+
+                                        <Grid Margin="0,10,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="7" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <Button Grid.Column="0"
+                                                    Content="Copy Report"
+                                                    Style="{StaticResource GhostButton}"
+                                                    Height="34"
+                                                    Click="CoreCopyReport_Click" />
+
+                                            <Button Grid.Column="2"
+                                                    Content="Export Report..."
+                                                    Style="{StaticResource GhostButton}"
+                                                    Height="34"
+                                                    Click="CoreExportReport_Click" />
+                                        </Grid>
                                     </StackPanel>
                                 </Border>
 

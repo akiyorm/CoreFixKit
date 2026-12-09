@@ -489,6 +489,26 @@
                                         Margin="0,7,0,0"
                                         IsEnabled="{Binding IsIdle}"
                                         Click="ScheduleReboot_Click" />
+
+                                <Grid Margin="0,7,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="7" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Button Grid.Column="0"
+                                            Content="Copy Report"
+                                            Style="{StaticResource GhostButton}"
+                                            Height="32"
+                                            Click="CopyLockReport_Click" />
+
+                                    <Button Grid.Column="2"
+                                            Content="Export Report..."
+                                            Style="{StaticResource GhostButton}"
+                                            Height="32"
+                                            Click="ExportLockReport_Click" />
+                                </Grid>
                             </StackPanel>
                         </Border>
                     </Grid>
@@ -747,6 +767,12 @@
                                         </StackPanel>
                                     </Button>
                                 </StackPanel>
+
+                                <Button Content="Export Lock Report..."
+                                        Style="{StaticResource GhostButton}"
+                                        Height="38"
+                                        Margin="0,8,0,0"
+                                        Click="ExportLockReport_Click" />
                             </StackPanel>
                         </ScrollViewer>
                     </Grid>

@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Animation;
@@ -21,6 +22,7 @@ public partial class CoreFixLibView : UserControl
     private Storyboard? _coreEmblemIdle;
 
     private DependencyAuditResult? _coreResult;
+    private LaunchMonitorResult? _lastLaunchResult;
     private bool _coreViewBusy;
 
     public CoreFixLibView()
@@ -115,6 +117,8 @@ public partial class CoreFixLibView : UserControl
             return;
         }
 
+        _lastLaunchResult = null;
+
         await TransitionToCoreResultsAsync();
         CoreStatusText.Text = "Parsing PE headers and walking imports...";
         CoreArchText.Text = "Scanning...";
@@ -182,6 +186,7 @@ public partial class CoreFixLibView : UserControl
         }
 
         _coreResult = null;
+        _lastLaunchResult = null;
         viewModel.CoreExecutableCandidates.Clear();
         CoreExecutableSelector.ItemsSource = viewModel.CoreExecutableCandidates;
         CoreExecutableSelector.Visibility = Visibility.Collapsed;
@@ -407,6 +412,7 @@ public partial class CoreFixLibView : UserControl
         try
         {
             LaunchMonitorResult result = await _crashMonitor.LaunchAsync(_coreResult.TargetExecutable);
+            _lastLaunchResult = result;
             CoreLaunchHeadline.Text = result.Headline + "  ·  " + result.ExitCodeText;
             CoreLaunchDetail.Text = result.Diagnosis + " " + result.Suggestion;
             ToastRequested?.Invoke(result.Headline, result.Severity == "Success" ? StatusKind.Success : StatusKind.Warning);
@@ -415,6 +421,68 @@ public partial class CoreFixLibView : UserControl
         {
             CoreLaunchHeadline.Text = "Launch failed";
             CoreLaunchDetail.Text = ex.Message;
+        }
+    }
+
+    // ------------------------------------------------------------------ report export
+
+    private void CoreCopyReport_Click(object sender, RoutedEventArgs e)
+    {
+        if (_coreResult is null)
+        {
+            ToastRequested?.Invoke("Run a binary audit first.", StatusKind.Warning);
+            return;
+        }
+
+        try
+        {
+            string report = DiagnosticReportService.BuildCoreFixTextReport(_coreResult, _lastLaunchResult);
+            Clipboard.SetText(report);
+            ToastRequested?.Invoke("CoreFixLib diagnostic report copied to clipboard.", StatusKind.Success);
+        }
+        catch (Exception ex)
+        {
+            ToastRequested?.Invoke("Could not copy the report: " + ex.Message, StatusKind.Error);
+        }
+    }
+
+    private async void CoreExportReport_Click(object sender, RoutedEventArgs e)
+    {
+        if (_coreResult is null)
+        {
+            ToastRequested?.Invoke("Run a binary audit first.", StatusKind.Warning);
+            return;
+        }
+
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Export CoreFixLib Diagnostic Report",
+            Filter = "Text Report (*.txt)|*.txt|JSON Report (*.json)|*.json",
+            DefaultExt = ".txt",
+            AddExtension = true,
+            FileName = DiagnosticReportService.BuildSuggestedFileName(
+                "CoreFixKit_CoreFixLib",
+                _coreResult.TargetExecutable,
+                "txt")
+        };
+
+        if (dialog.ShowDialog(Window.GetWindow(this)) != true)
+        {
+            return;
+        }
+
+        try
+        {
+            string content = Path.GetExtension(dialog.FileName).Equals(".json", StringComparison.OrdinalIgnoreCase)
+                ? DiagnosticReportService.BuildCoreFixJsonReport(_coreResult, _lastLaunchResult)
+                : DiagnosticReportService.BuildCoreFixTextReport(_coreResult, _lastLaunchResult);
+
+            await File.WriteAllTextAsync(dialog.FileName, content, new UTF8Encoding(false));
+            ToastRequested?.Invoke($"Report saved: {Path.GetFileName(dialog.FileName)}", StatusKind.Success);
+        }
+        catch (Exception ex)
+        {
+            ToastRequested?.Invoke("Could not save the report: " + ex.Message, StatusKind.Error);
         }
     }
 
