@@ -117,6 +117,46 @@ public static class DiagnosticRunner
         }
     }
 
+    public static int RunCrashMonitor(string executablePath)
+    {
+        if (string.IsNullOrWhiteSpace(executablePath))
+        {
+            Write(new { success = false, error = "Usage: CoreFixKit.exe --monitor-exit <executable>" });
+            return 1;
+        }
+
+        try
+        {
+            var monitor = new CrashMonitorService();
+            LaunchMonitorResult result = monitor
+                .LaunchAsync(executablePath, TimeSpan.FromSeconds(10))
+                .GetAwaiter()
+                .GetResult();
+
+            Write(new
+            {
+                success = result.Started && result.Error is null,
+                executablePath = result.ExecutablePath,
+                exitCode = result.ExitCode,
+                ntStatus = result.NtStatusCode is null ? null : "0x" + result.NtStatusCode.Value.ToString("X8"),
+                stillRunning = result.StillRunning,
+                headline = result.Headline,
+                diagnosis = result.Diagnosis,
+                suggestion = result.Suggestion,
+                severity = result.Severity,
+                loadedModuleCount = result.LoadedModules.Count,
+                error = result.Error
+            });
+
+            return result.Started && result.Error is null ? 0 : 1;
+        }
+        catch (Exception ex)
+        {
+            Write(new { success = false, error = ex.GetType().Name + ": " + ex.Message });
+            return 1;
+        }
+    }
+
     public static string BuildWingetCommand(string? packageId)
         => string.IsNullOrWhiteSpace(packageId)
             ? string.Empty

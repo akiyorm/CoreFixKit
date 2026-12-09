@@ -292,6 +292,11 @@ public sealed class DependencyAuditService
         result.ImportCount = findingsMap.Count;
         foreach (var finding in findingsMap.Values)
         {
+            // Keep remediation knowledge attached even when Windows already
+            // resolves a legacy runtime from the machine. This lets the UI
+            // explain the owning package without falsely calling an installed
+            // system DLL missing.
+            finding.Runtime ??= RuntimeKnowledgeBase.Resolve(finding.DllName, targetArch);
             result.Findings.Add(finding);
         }
 

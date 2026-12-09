@@ -62,10 +62,17 @@ public sealed class CrashMonitorService
             }
 
             TimeSpan timeout = waitTimeout ?? TimeSpan.FromSeconds(30);
-            Task waitTask = process.WaitForExitAsync(cancellationToken);
-            Task completed = await Task.WhenAny(waitTask, Task.Delay(timeout, cancellationToken));
+            // Poll HasExited rather than relying on WaitForExitAsync: a few
+            // native loader failures on Windows do not signal the managed
+            // Process exit event consistently.
+            DateTime deadline = DateTime.UtcNow + timeout;
+            while (!process.HasExited && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(50, cancellationToken).ConfigureAwait(false);
+            }
+            bool exited = process.HasExited;
 
-            if (completed != waitTask)
+            if (!exited)
             {
                 List<string> runningModules = SnapshotModules(process);
                 var runningResult = new LaunchMonitorResult
@@ -94,10 +101,9 @@ public sealed class CrashMonitorService
                 Duration = stopwatch.Elapsed
             };
 
-            foreach (string module in SnapshotModules(process))
-            {
-                result.LoadedModules.Add(module);
-            }
+            // A process that terminated with a loader NTSTATUS can leave its
+            // module list in a transient state. Avoid querying a dead process;
+            // the live-process path above already captures modules safely.
 
             if (code == 0)
             {
