@@ -1,0 +1,5 @@
+v0.2.7 (2026-11-16) - Backend Arc Changed
++ Added: Views/ (DeleteFixView, CoreFixLibView, UpdatesView) and ViewModels/ (Main, DeleteFix, CoreFixLib, Updates, ViewModelBase)
+~ Changed: Monolithic MainWindow.xaml/.cs split into per-tab views (~2300 lines moved)
+~ Changed: Code-behind replaced with ViewModel bindings
+- Removed: Tab-specific code pile from MainWindow

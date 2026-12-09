@@ -1,0 +1,6 @@
+v0.2.9.2 (2026-11-16) - Confirmation and Minor Icon Update
++ Added: ElevationPromptDialog — administrator permission prompt
++ Added: ExternalLinkPromptDialog — external link confirmation
++ Added: QuarantineConfirmDialog — quarantine confirmation
+~ Changed: Dialog flow wired in App.xaml.cs; CoreFixLib actions use these dialogs
+~ Changed: Minor icon and button size fixes

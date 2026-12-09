@@ -1,0 +1,4 @@
+v0.2.6.1 (2026-11-15) - Drag Fix Headers
++ Added: TitleBarDragSurface and TryBeginTitleBarDrag
+~ Changed: Dragging starts only on title-bar space outside the buttons
+~ Fixed: Title bar is draggable across its full width

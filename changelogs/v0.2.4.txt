@@ -1,0 +1,5 @@
+v0.2.4 (2026-11-15) - Fixed MOUSE1 and Admin Overlay
++ Added: _leftDownPoint tracking to detect left-button presses that start inside the app
++ Added: Overlay state reset on Window_StateChanged
+~ Changed: Drag overlay now shown only during a real external drag
+~ Fixed: Overlay glitch on the first ADMIN drag

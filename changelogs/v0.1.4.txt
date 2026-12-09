@@ -1,0 +1,4 @@
+v0.1.4 (2026-11-15) - UI Changes
+~ Changed: "DLL" document icon in the radar center replaced with a 64x64 emblem
+~ Changed: Emblem center dot and ring alignment corrected
+~ Changed: Dock icon sizes equalized

@@ -1,0 +1,4 @@
+v0.2.5 (2026-11-15) - Admin Overlay Fullfix with Backend
+~ Changed: ADMIN overlay timer fully resets after a drag ends
+~ Changed: Overlay visibility updated from focus and cursor state
+~ Fixed: Mouse1 and overlay interaction

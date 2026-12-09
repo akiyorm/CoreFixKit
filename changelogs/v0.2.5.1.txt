@@ -1,0 +1,5 @@
+v0.2.5.1 (2026-11-15) - Usermode Notify
++ Added: UserModeBanner — sliding "Standard user mode..." notice with a close button
++ Added: Banner timer (StartUserModeBannerTimer / UpdateUserModeBanner)
+~ Changed: Standard users are prompted to restart as administrator
+~ Changed: Banner shown once and can be dismissed permanently

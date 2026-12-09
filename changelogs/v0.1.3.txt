@@ -1,0 +1,5 @@
+v0.1.3 (2026-11-15) - Dock Icon Alignment
+~ Changed: Dock cell 44x38; active indicator reduced to a 20x1 hairline
+~ Changed: CoreFixLib icon is now a 2x2 modular cube; Updates icon is an info badge
+~ Changed: All dock icons centered inside an 18x18 Uniform Viewbox
++ Added: Active/inactive dock state management via SetDockState

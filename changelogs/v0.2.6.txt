@@ -1,0 +1,6 @@
+v0.2.6 (2026-11-15) - Title Bar Rebuild
++ Added: 44px custom TitleBar — back, title, version badge, admin pill, gear, min/close
++ Added: Native window dragging via WM_NCLBUTTONDOWN / WM_SYSCOMMAND
++ Added: AppInfo service
+~ Changed: Updates card switched to a compact two-column layout
+~ Changed: ADMIN/USER pill moved into the title bar

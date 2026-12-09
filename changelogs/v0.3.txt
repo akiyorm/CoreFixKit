@@ -1,0 +1,7 @@
+v0.3 (2026-11-16) - Arc Backend and Engine Updates
++ Added: Export table verification — MissingExports, forwarder resolution, IncompatibleDll status
++ Added: Deep DLL scanning — ShadowedSystemPath and AlsoNeedsRuntimeRepair
+~ Changed: DependencyAuditService deep dependency tree and file version reading
+~ Changed: DiagnosticReportService report schema rewritten
+~ Changed: CoreFixLib UI report mappings updated
++ Added: Expanded tests for deep DLL scanning

@@ -1,0 +1,6 @@
+v0.3.3.1 (2026-12-02) - Always-On Layer
++ Added: TrayService (tray icon), CrashSentinel (continuous crash monitoring), StartupRegistration
++ Added: CrashHistoryStore / CrashHistoryModels (crash log) and LocalDumpsConfigurator
+~ Changed: Test project renamed to CoreFixLib.Tests; SentinelFeatureTests added
+~ Changed: Tray and startup settings in AppSettings; tray and sentinel integration in MainWindow
+~ Changed: CrashFixView history list and WER reading expanded

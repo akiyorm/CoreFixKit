@@ -1,0 +1,5 @@
+v0.2.5.2 (2026-11-15) - Hero Transition Animations
++ Added: CoreFixLib idle hero and results transitions (TransitionToCoreResultsAsync / TransitionToCoreIdleAsync)
++ Added: CoreIdleHeroScale / CoreIdleHeroSlide / CoreResultsSlide transforms
+~ Changed: Rescans use a soft opacity dip instead of a hard cut
+~ Changed: Reset methods for hero and result transforms

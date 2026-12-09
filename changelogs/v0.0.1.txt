@@ -1,0 +1,6 @@
+v0.0.1 (2026-11-14) - Initial Release
++ Added: Single-window WPF "WhyCan'tIDelete" file-lock / process inspection app
++ Added: DeleteFix core — FileLockDetector, AdvancedLockScanner, HandleCloser, ProcessInspector, FileOperations
++ Added: SeDebugPrivilege (PrivilegeManager), Restart Manager + NT handle scanning, WindowsServiceManager
++ Added: CriticalProcessGuard protection for critical system processes
++ Added: ConfirmDialog / RenameMoveDialog, ShellIntegration, --verify-json verification runner

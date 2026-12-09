@@ -1,0 +1,5 @@
+v0.1.5 (2026-11-15) - Emblem Animation and Particle Direction
++ Added: Multi-layer ParticleLayer (ParticleDrift / ParticleSlide / ParticleTranslate); particle density increased
++ Added: Direction-aware particle shift on page changes (SlideParticles)
++ Added: CoreEmblem idle animation (scale / float / dot)
+~ Changed: Particle opacity raised to 0.5; motion made more visible

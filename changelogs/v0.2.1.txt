@@ -1,0 +1,5 @@
+v0.2.1 (2026-11-15) - Version Badge
++ Added: Now showing VersionBadge and VersionBadgeLabel in the header
++ Added: CurrentVersionText / BaseVersion / VersionBadgeText on MainViewModel
+~ Changed: Version info read from a single source (UpdateService)
+~ Changed: Updates/About strings moved to bindings

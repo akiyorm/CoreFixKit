@@ -1,0 +1,5 @@
+v0.3.3 (2026-12-02) - CrashFix UI
+~ Changed: CrashFix view redesigned with crash-trace animations (sweep / ping / fault dot)
+~ Changed: "AWAITING CRASH RECORD" empty state and WER / MINIDUMP / LIVE NTSTATUS drop area
++ Added: CrashSignatureCard, CRASH TRACE, and READ-ONLY labels
+~ Changed: Minor CrashModels and MainWindow fixes

@@ -1,0 +1,5 @@
+v0.1.2 (2026-11-15) - ComboBox and UI
++ Added: ComboBox fully custom ControlTemplate (dark popup, 180px cap)
++ Added: Dock hover ScaleTransform (DockScale) animation
++ Added: Ambient opacity breathing storyboard for the particle layer
+~ Changed: Default white Windows ComboBox chrome removed

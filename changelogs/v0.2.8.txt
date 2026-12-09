@@ -1,0 +1,4 @@
+v0.2.8 (2026-11-16) - Backend Updates
++ Added: WhyCantIDelete.Tests (xUnit) — DependencyAudit, DiagnosticReport, HandleCloserSafety, ShellContextMenu tests
+~ Changed: Test project added to the solution
+~ Changed: CoreFixLib card typography and layout tightened

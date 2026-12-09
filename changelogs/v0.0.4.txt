@@ -1,0 +1,5 @@
+v0.0.4 (2026-11-15) - Dock and Updates Card
++ Added: DockIconButton style (icon-only dock + active indicator)
++ Added: Updates card — version label, "Check for updates" button, update status
+~ Changed: "UPDATES & ABOUT" card in Settings moved to a compact two-column layout
+~ Changed: Gear rotation moved to the inner Viewbox icon; color and control tokens updated

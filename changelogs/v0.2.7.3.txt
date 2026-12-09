@@ -1,0 +1,4 @@
+v0.2.7.3 (2026-11-16) - Report Generation
++ Added: DiagnosticReportService (847 lines) — .txt/.json diagnostic report generation
++ Added: Copy and export report actions in the CoreFixLib and DeleteFix views
++ Added: Clipboard copy support

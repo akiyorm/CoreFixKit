@@ -1,0 +1,8 @@
+v0.0.3 (2026-11-15) - Rebranded to CoreFixKit
++ Added: CoreFixLib Engine
++ Added: CoreFixLib tab and CoreFix service layer — PeBinaryParser, DependencyAuditService, InstalledRuntimeScanner, RuntimeKnowledgeBase
++ Added: CrashMonitorService (Launch & Monitor), DiagnosticRunner, and AppInfo
++ Added: CoreFixModels (PE import, runtime, and finding models)
+- Removed: ShellIntegration (Explorer context menu integration)
+~ Changed: Renamed project from WhyCantIDelete to CoreFixKit across UI, assemblies, and namespaces.
+~ Changed: MainWindow extended with CoreFixLib cards, .exe/folder selection, and a ComboBox

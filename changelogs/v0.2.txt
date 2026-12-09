@@ -1,0 +1,6 @@
+v0.2 (2026-11-15) - UI Changes
++ Added: DrawingBrush-based infinite particle flow (ParticlePeriod / ParticleFlowSeconds)
++ Added: CoreEmblemGlow halo animation
+~ Changed: Particle layer rewritten as a repeating 1600px tile
+~ Changed: Mouse parallax removed; flow continues in the last navigation direction
+~ Changed: Emblem animation revised to hold 60 FPS

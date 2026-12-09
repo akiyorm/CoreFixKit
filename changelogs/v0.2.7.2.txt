@@ -1,0 +1,4 @@
+v0.2.7.2 (2026-11-16) - Updated Backend
++ Added: IsVirtualApiSet — api-ms-* / ext-ms-* virtual API sets no longer counted as genuinely missing
+~ Changed: ntdll.dll always treated as a system DLL
+~ Fixed: DllDirectory / DllDirectory32 entries skipped during KnownDLLs scanning

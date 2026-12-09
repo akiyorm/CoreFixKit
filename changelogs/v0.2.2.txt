@@ -1,0 +1,4 @@
+v0.2.2 (2026-11-15) - Credit
++ Added: Credit in the header subline and Updates text
+~ Changed: UpdateService version/label reading simplified
+~ Changed: csproj and manifest version set to 0.2.2

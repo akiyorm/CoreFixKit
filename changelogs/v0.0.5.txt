@@ -1,0 +1,5 @@
+v0.0.5 (2026-11-15) - Crash Monitor CLI
++ Added: "--monitor-exit <exe>" headless crash/exit monitoring command
+~ Changed: Process exit now polled through HasExited instead of WaitForExitAsync
+~ Fixed: Module list is no longer queried for terminated processes; loader NTSTATUS states handled
+~ Fixed: Installed runtimes are no longer falsely reported as "Missing"

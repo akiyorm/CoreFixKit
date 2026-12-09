@@ -1,0 +1,6 @@
+v0.0.2 (2026-11-15) - UI Foundation
++ Added: Themes/Colors.xaml, Controls.xaml, and Animations.xaml resource dictionaries
++ Added: MainViewModel (MVVM) and AppSettings
++ Added: UpdateService — GitHub Releases version check
+~ Changed: MainWindow rebuilt around the dark theme and icon-only bottom dock
+~ Changed: App.xaml simplified; styles moved under Themes

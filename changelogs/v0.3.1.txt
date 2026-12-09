@@ -1,0 +1,6 @@
+v0.3.1 (2026-11-16) - DeleteFix Lock/Kill-Tree
++ Added: ProcessTreeService (process tree) and the DeleteFix kill-tree flow
++ Added: DeleteFixPathMatcher — targeted lock resolution
+~ Changed: FileLockDetector rewritten; AdvancedLockScanner simplified
+~ Changed: CriticalProcessGuard expanded; FileOperations and handle-closing safety
++ Added: DeleteFixLockKillTreeTests

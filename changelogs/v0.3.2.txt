@@ -1,0 +1,8 @@
+v0.3.2 (2026-11-18) - Crash Fix
++ Added: Crash Fix Engine
++ Added: CrashFix tab (4th tab) and CrashFixView
++ Added: WerReportReader, MiniDumpReader, CrashAnalysisService, CrashCodeKnowledgeBase, CrashReportService
++ Added: CrashModels and CoreFixSchema
+~ Changed: --analyze-crash added to DiagnosticRunner; report schema extended with crash findings
+~ Changed: MainWindow navigation and CriticalProcessGuard updated for four tabs
++ Added: CrashFixTests

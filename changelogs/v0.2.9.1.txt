@@ -1,0 +1,5 @@
+v0.2.9.1 (2026-11-16) - Download Button Fix
++ Added: CardActionChipBase / Install / Secondary / Quarantine button styles
+~ Changed: Finding cards switched to compact chip actions
+~ Fixed: DELAY-LOAD badge and status text sizes
+~ Fixed: Alignment bug on download and install buttons

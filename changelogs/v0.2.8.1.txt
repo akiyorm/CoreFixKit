@@ -1,0 +1,5 @@
+v0.2.8.1 (2026-11-16) - DLL Scan Fix
++ Added: Delay-load import (IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT) parsing — IsDelayLoad / DelayLoadCount
+~ Changed: Eager imports always take precedence for the same DLL; findings tagged "[Delay-Load]"
+~ Fixed: Dependency tree traversal and PE false positives
++ Added: Tests for delay-load scenarios

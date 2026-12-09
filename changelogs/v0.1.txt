@@ -1,0 +1,5 @@
+v0.1 (2026-11-15) - Dock Final and GUI Thread Detection
++ Added: GetGUIThreadInfo + GetWindowThreadProcessId interop
+~ Changed: ADMIN drag detection now relies on GUI thread capture info
+~ Changed: Dock cell 48x38, indicator 24x3, icons centered at 18x18
+~ Changed: CoreFixLib center emblem changed to a .DLL module frame

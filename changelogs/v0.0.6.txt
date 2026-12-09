@@ -1,0 +1,5 @@
+v0.0.6 (2026-11-15) - ADMIN Drag & Drop
++ Added: UIPI drag-drop interop — ChangeWindowMessageFilterEx, DragAcceptFiles, DragQueryFileW, RevokeDragDrop
+~ Changed: Drop handling moved from WPF Drag* events to PreviewDrag* + native WM_DROPFILES
+~ Changed: Drag overlay resets on MouseLeave / Deactivated / Escape
+~ Changed: Update card removed from Settings; gear animation moved to the inner icon

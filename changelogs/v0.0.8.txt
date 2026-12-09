@@ -1,0 +1,6 @@
+v0.0.8 (2026-11-15) - Radar and Particle Layer
++ Added: CoreFixLib segmented radar rings (outer/inner/halo, 60 FPS)
++ Added: ParticleLayer (mouse parallax) and USER/ADMIN pill (shield / person icon)
+~ Changed: Window set to 460x740, minimum 440x680
+~ Changed: Runtime card typography raised to 13 / 12 / 11.5 px
+~ Changed: Dock hover surface #1D2638, tooltips, and active indicator layout

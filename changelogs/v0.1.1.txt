@@ -1,0 +1,5 @@
+v0.1.1 (2026-11-15) - Low-Level Mouse Hook
++ Added: WH_MOUSE_LL low-level mouse hook (SetWindowsHookEx / CallNextHookEx)
+~ Changed: ADMIN drag detection reworked around the hook and _adminDropCompleted state
+~ Changed: Elevated drop target rebuilt through ReconfigureElevatedDropTarget
+~ Changed: ToolTip and InitialShowDelay added to dock buttons

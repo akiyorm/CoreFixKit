@@ -1,0 +1,5 @@
+v0.2.7.1 (2026-11-16) - Context Menu Option and Updated Backend
++ Added: ShellContextMenuService — opt-in Explorer context menu, disabled by default
++ Added: Unified drag-and-drop and Ctrl+V clipboard paste (TryGetClipboardTargetPath)
+~ Changed: HandleCloser extended for targeted, verified handle closing
+~ Changed: ExplorerContextMenuEnabled setting added to AppSettings
