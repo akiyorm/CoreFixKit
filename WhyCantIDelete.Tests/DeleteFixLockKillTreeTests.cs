@@ -214,7 +214,7 @@ public sealed class DeleteFixLockKillTreeTests
         viewModel.SetTarget(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
         Assert.False(viewModel.CanScheduleRebootDeleteForTarget);
 
-        string xamlPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "Views", "DeleteFixView.xaml"));
+        string xamlPath = FindRepositoryFile("Views", "DeleteFixView.xaml");
         Assert.True(File.Exists(xamlPath), "DeleteFixView.xaml not found at " + xamlPath);
         string xaml = File.ReadAllText(xamlPath);
         Assert.DoesNotContain("Copy Report", xaml, StringComparison.Ordinal);
@@ -222,7 +222,7 @@ public sealed class DeleteFixLockKillTreeTests
         Assert.DoesNotContain("CopyLockReport_Click", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("ExportLockReport_Click", xaml, StringComparison.Ordinal);
 
-        string codeBehindPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "Views", "DeleteFixView.xaml.cs"));
+        string codeBehindPath = FindRepositoryFile("Views", "DeleteFixView.xaml.cs");
         Assert.True(File.Exists(codeBehindPath), "DeleteFixView.xaml.cs not found at " + codeBehindPath);
         string code = File.ReadAllText(codeBehindPath);
         // Two-stage reboot confirmation flow markers (Stage 1 15s cooldown + Stage 2 high-severity warning).
@@ -231,5 +231,27 @@ public sealed class DeleteFixLockKillTreeTests
         Assert.Contains("PendingFileRenameOperations", code, StringComparison.Ordinal);
         Assert.Contains("MOVEFILE_DELAY_UNTIL_REBOOT", code, StringComparison.Ordinal);
         Assert.Contains("Schedule Reboot Delete", code, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Walks up from the test output folder until the repository file is found. A fixed number
+    /// of ".." segments breaks as soon as the build adds a platform segment (bin/x64/Debug/...).
+    /// </summary>
+    private static string FindRepositoryFile(params string[] relativeParts)
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+
+        while (directory is not null)
+        {
+            string candidate = Path.Combine(new[] { directory.FullName }.Concat(relativeParts).ToArray());
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+
+            directory = directory.Parent;
+        }
+
+        return Path.Combine(new[] { AppContext.BaseDirectory }.Concat(relativeParts).ToArray());
     }
 }

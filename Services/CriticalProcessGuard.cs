@@ -183,10 +183,26 @@ public static class CriticalProcessGuard
             return false;
         }
 
+        string stripped = NativeMethods.StripLongPathPrefix(path.Trim());
+        if (string.IsNullOrWhiteSpace(stripped))
+        {
+            return false;
+        }
+
+        // Drive/volume root protection (e.g. C:\, \\server\share\ root). Treat root paths as protected.
+        string? rootCandidate = Path.GetPathRoot(stripped);
+        if (!string.IsNullOrWhiteSpace(rootCandidate) &&
+            string.Equals(stripped.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                          rootCandidate.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                          StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
         string full;
         try
         {
-            full = Path.GetFullPath(NativeMethods.StripLongPathPrefix(path.Trim().TrimEnd('\\', '/')));
+            full = Path.GetFullPath(stripped);
         }
         catch
         {
@@ -195,7 +211,7 @@ public static class CriticalProcessGuard
 
         string normalized = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
-        // Drive root (e.g. C:\)
+        // Drive root (e.g. C:\) after normalization
         string? root = Path.GetPathRoot(normalized);
         if (!string.IsNullOrWhiteSpace(root))
         {

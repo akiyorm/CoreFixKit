@@ -24,7 +24,11 @@ namespace WhyCantIDelete.Services;
 /// </summary>
 public static class DiagnosticReportService
 {
-    private const string SchemaVersion = "1.1";
+    /// <summary>Frozen DeleteFix report schema. Never changes: automation parses this payload.</summary>
+    private const string DeleteFixSchemaVersion = CoreFixSchema.DeleteFixVersion;
+
+    /// <summary>CoreFixLib schema family (dependency audit + launch trace + crash analysis).</summary>
+    private const string CoreFixSchemaVersion = CoreFixSchema.Version;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -55,7 +59,7 @@ public static class DiagnosticReportService
         AppendSection(builder, "HOST / ENVIRONMENT");
         AppendKeyValue(builder, "Product", AppInfo.ProductName);
         AppendKeyValue(builder, "App version", AppInfo.AppVersion);
-        AppendKeyValue(builder, "Report schema", SchemaVersion);
+        AppendKeyValue(builder, "Report schema", DeleteFixSchemaVersion);
         AppendKeyValue(builder, "Generated (UTC)", UtcTimestamp());
         AppendKeyValue(builder, "Generated (local)", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff zzz", CultureInfo.InvariantCulture));
         AppendKeyValue(builder, "Machine", Environment.MachineName);
@@ -118,7 +122,7 @@ public static class DiagnosticReportService
             ? "Target is locked by one or more processes listed above."
             : "No lock owners found for the target.");
 
-        AppendFooter(builder);
+        AppendFooter(builder, DeleteFixSchemaVersion);
         return builder.ToString();
     }
 
@@ -135,7 +139,7 @@ public static class DiagnosticReportService
 
         var dto = new DeleteFixReportDto
         {
-            SchemaVersion = SchemaVersion,
+            SchemaVersion = DeleteFixSchemaVersion,
             Product = AppInfo.ProductName,
             AppVersion = AppInfo.AppVersion,
             GeneratedAtUtc = UtcTimestamp(),
@@ -174,7 +178,10 @@ public static class DiagnosticReportService
     // ================================================================== CoreFix: text
 
     /// <summary>Plain-text, Process Monitor-style diagnostic report for one CoreFixLib PE dependency audit.</summary>
-    public static string BuildCoreFixTextReport(DependencyAuditResult result, LaunchMonitorResult? launchResult = null)
+    public static string BuildCoreFixTextReport(
+        DependencyAuditResult result,
+        LaunchMonitorResult? launchResult = null,
+        CrashAnalysisResult? crashAnalysis = null)
     {
         ArgumentNullException.ThrowIfNull(result);
 
@@ -185,7 +192,7 @@ public static class DiagnosticReportService
         AppendSection(builder, "HOST / ENVIRONMENT");
         AppendKeyValue(builder, "Product", AppInfo.ProductName);
         AppendKeyValue(builder, "App version", AppInfo.AppVersion);
-        AppendKeyValue(builder, "Report schema", SchemaVersion);
+        AppendKeyValue(builder, "Report schema", CoreFixSchemaVersion);
         AppendKeyValue(builder, "Generated (UTC)", UtcTimestamp());
         AppendKeyValue(builder, "Generated (local)", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff zzz", CultureInfo.InvariantCulture));
         AppendKeyValue(builder, "Machine", Environment.MachineName);
@@ -302,6 +309,29 @@ public static class DiagnosticReportService
             }
         }
 
+        if (crashAnalysis is not null)
+        {
+            AppendSection(builder, "CRASH ANALYSIS (CRASHFIX)");
+            AppendKeyValue(builder, "Source", crashAnalysis.SourceText);
+            AppendKeyValue(builder, "Input path", Dash(crashAnalysis.InputPath));
+            AppendKeyValue(builder, "Application", Dash(crashAnalysis.ApplicationName));
+            AppendKeyValue(builder, "Event type", Dash(crashAnalysis.EventType));
+            AppendKeyValue(builder, "Event time (local)", crashAnalysis.EventTimeText);
+            AppendKeyValue(builder, "Exception code", crashAnalysis.ExceptionCodeText);
+            AppendKeyValue(builder, "Exception name", Dash(crashAnalysis.ExceptionName));
+            AppendKeyValue(builder, "Faulting module", crashAnalysis.FaultingModuleText);
+            AppendKeyValue(builder, "Faulting module path", Dash(crashAnalysis.FaultingModulePath));
+            AppendKeyValue(builder, "Module offset", crashAnalysis.ModuleOffsetText);
+            AppendKeyValue(builder, "Process architecture", crashAnalysis.ProcessArchitectureText);
+            AppendKeyValue(builder, "Headline", Dash(crashAnalysis.Headline));
+            AppendKeyValue(builder, "Severity", crashAnalysis.Severity.ToUpperInvariant());
+            AppendKeyValue(builder, "Diagnosis", Dash(crashAnalysis.Diagnosis));
+            AppendKeyValue(builder, "Suggestion", Dash(crashAnalysis.Suggestion));
+            AppendKeyValue(builder, "Inspected modules", crashAnalysis.Modules.Count.ToString(CultureInfo.InvariantCulture));
+            AppendKeyValue(builder, "Findings", crashAnalysis.Findings.Count.ToString(CultureInfo.InvariantCulture));
+            AppendList(builder, "Recommendations", crashAnalysis.Recommendations);
+        }
+
         if (launchResult is not null)
         {
             AppendSection(builder, "LAUNCH MONITOR TRACE");
@@ -321,14 +351,17 @@ public static class DiagnosticReportService
             AppendList(builder, "Loaded modules", launchResult.LoadedModules);
         }
 
-        AppendFooter(builder);
+        AppendFooter(builder, CoreFixSchemaVersion);
         return builder.ToString();
     }
 
     // ================================================================== CoreFix: JSON
 
     /// <summary>Indented UTF-8-safe JSON report for one CoreFixLib PE dependency audit.</summary>
-    public static string BuildCoreFixJsonReport(DependencyAuditResult result, LaunchMonitorResult? launchResult = null)
+    public static string BuildCoreFixJsonReport(
+        DependencyAuditResult result,
+        LaunchMonitorResult? launchResult = null,
+        CrashAnalysisResult? crashAnalysis = null)
     {
         ArgumentNullException.ThrowIfNull(result);
 
@@ -342,7 +375,7 @@ public static class DiagnosticReportService
 
         var dto = new CoreFixReportDto
         {
-            SchemaVersion = SchemaVersion,
+            SchemaVersion = CoreFixSchemaVersion,
             Product = AppInfo.ProductName,
             AppVersion = AppInfo.AppVersion,
             GeneratedAtUtc = UtcTimestamp(),
@@ -419,6 +452,42 @@ public static class DiagnosticReportService
                     Error = launchResult.Error,
                     LoadedModuleCount = launchResult.LoadedModules.Count,
                     LoadedModules = launchResult.LoadedModules.ToList()
+                },
+            CrashAnalysis = crashAnalysis is null
+                ? null
+                : new CoreFixCrashDto
+                {
+                    Success = crashAnalysis.Success,
+                    Source = crashAnalysis.Source.ToString(),
+                    SourceText = crashAnalysis.SourceText,
+                    InputPath = crashAnalysis.InputPath,
+                    EventType = crashAnalysis.EventType,
+                    ApplicationName = crashAnalysis.ApplicationName,
+                    ApplicationPath = crashAnalysis.ApplicationPath,
+                    EventTimeLocal = crashAnalysis.EventTimeText,
+                    ProcessArchitecture = crashAnalysis.ProcessArchitectureText,
+                    ExceptionCode = crashAnalysis.ExceptionCodeText,
+                    ExceptionName = crashAnalysis.ExceptionName,
+                    ExceptionCategory = crashAnalysis.Category,
+                    FaultingModule = crashAnalysis.FaultingModuleName,
+                    FaultingModulePath = crashAnalysis.FaultingModulePath,
+                    ModuleOffset = crashAnalysis.ModuleOffsetText,
+                    Headline = crashAnalysis.Headline,
+                    Diagnosis = crashAnalysis.Diagnosis,
+                    Suggestion = crashAnalysis.Suggestion,
+                    Severity = crashAnalysis.Severity,
+                    InspectedModuleCount = crashAnalysis.Modules.Count,
+                    FindingCount = crashAnalysis.Findings.Count,
+                    Findings = crashAnalysis.Findings.Select(finding => new CoreFixCrashFindingDto
+                    {
+                        Code = finding.Code,
+                        Severity = finding.Severity,
+                        Title = finding.Title,
+                        Subject = finding.Subject,
+                        Detail = finding.Detail,
+                        Remediation = finding.Remediation
+                    }).ToList(),
+                    Recommendations = crashAnalysis.Recommendations.ToList()
                 }
         };
 
@@ -724,11 +793,11 @@ public static class DiagnosticReportService
         builder.AppendLine();
     }
 
-    private static void AppendFooter(StringBuilder builder)
+    private static void AppendFooter(StringBuilder builder, string schemaVersion)
     {
         builder.AppendLine();
         builder.AppendLine(new string('=', SeparatorWidth));
-        builder.AppendLine("End of report  ·  " + AppInfo.ProductName + " v" + AppInfo.AppVersion + "  ·  schema " + SchemaVersion);
+        builder.AppendLine("End of report  ·  " + AppInfo.ProductName + " v" + AppInfo.AppVersion + "  ·  schema " + schemaVersion);
         builder.AppendLine(new string('=', SeparatorWidth));
     }
 
@@ -886,7 +955,7 @@ public static class DiagnosticReportService
     /// <summary>Flat, primitive-only projection of a <see cref="ScanResult"/>.</summary>
     internal sealed class DeleteFixReportDto
     {
-        public string SchemaVersion { get; init; } = "1.1";
+        public string SchemaVersion { get; init; } = CoreFixSchema.DeleteFixVersion;
 
         public string Product { get; init; } = "CoreFixKit";
 
@@ -1031,7 +1100,7 @@ public static class DiagnosticReportService
     /// <summary>Flat, primitive-only projection of a <see cref="DependencyAuditResult"/>.</summary>
     internal sealed class CoreFixReportDto
     {
-        public string SchemaVersion { get; init; } = "1.1";
+        public string SchemaVersion { get; init; } = CoreFixSchema.Version;
 
         public string Product { get; init; } = "CoreFixKit";
 
@@ -1112,6 +1181,74 @@ public static class DiagnosticReportService
         public List<CoreFixRuntimeItemDto> InstalledRuntimes { get; init; } = new();
 
         public CoreFixLaunchDto? LaunchMonitor { get; init; }
+
+        /// <summary>Present only when the report was produced together with a CrashFix analysis.</summary>
+        public CoreFixCrashDto? CrashAnalysis { get; init; }
+    }
+
+    /// <summary>Flat projection of an optional <see cref="CrashAnalysisResult"/>.</summary>
+    internal sealed class CoreFixCrashDto
+    {
+        public bool Success { get; init; }
+
+        public string Source { get; init; } = string.Empty;
+
+        public string SourceText { get; init; } = string.Empty;
+
+        public string InputPath { get; init; } = string.Empty;
+
+        public string EventType { get; init; } = string.Empty;
+
+        public string ApplicationName { get; init; } = string.Empty;
+
+        public string ApplicationPath { get; init; } = string.Empty;
+
+        public string EventTimeLocal { get; init; } = string.Empty;
+
+        public string ProcessArchitecture { get; init; } = string.Empty;
+
+        public string ExceptionCode { get; init; } = string.Empty;
+
+        public string ExceptionName { get; init; } = string.Empty;
+
+        public string ExceptionCategory { get; init; } = string.Empty;
+
+        public string FaultingModule { get; init; } = string.Empty;
+
+        public string FaultingModulePath { get; init; } = string.Empty;
+
+        public string ModuleOffset { get; init; } = string.Empty;
+
+        public string Headline { get; init; } = string.Empty;
+
+        public string Diagnosis { get; init; } = string.Empty;
+
+        public string Suggestion { get; init; } = string.Empty;
+
+        public string Severity { get; init; } = string.Empty;
+
+        public int InspectedModuleCount { get; init; }
+
+        public int FindingCount { get; init; }
+
+        public List<CoreFixCrashFindingDto> Findings { get; init; } = new();
+
+        public List<string> Recommendations { get; init; } = new();
+    }
+
+    internal sealed class CoreFixCrashFindingDto
+    {
+        public string Code { get; init; } = string.Empty;
+
+        public string Severity { get; init; } = string.Empty;
+
+        public string Title { get; init; } = string.Empty;
+
+        public string? Subject { get; init; }
+
+        public string Detail { get; init; } = string.Empty;
+
+        public string? Remediation { get; init; }
     }
 
     internal sealed class CoreFixCandidateDto

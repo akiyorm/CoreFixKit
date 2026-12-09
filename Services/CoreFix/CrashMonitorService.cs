@@ -6,17 +6,9 @@ namespace WhyCantIDelete.Services.CoreFix;
 /// <summary>Launches an application, captures its exit NTSTATUS and snapshots loaded modules.</summary>
 public sealed class CrashMonitorService
 {
-    private static readonly Dictionary<uint, (string Headline, string Diagnosis, string Suggestion, string Severity)> Diagnoses = new()
-    {
-        [0xC000007B] = ("Invalid image format", "A 32-bit/64-bit architecture mismatch or corrupted runtime DLL caused STATUS_INVALID_IMAGE_FORMAT.", "Audit the local DLLs and quarantine the mismatched image, then install the correct x86/x64 runtime.", "Error"),
-        [0xC0000135] = ("DLL not found", "A required DLL was not found in the application folder, System32/SysWOW64, Windows or PATH.", "Run the dependency audit and install the mapped redistributable or verify the application files.", "Error"),
-        [0xC0000142] = ("DLL initialization failed", "A DLL failed during DllMain initialization; overlays, damaged runtimes and system corruption are common causes.", "Disable overlays, reinstall the identified runtime and consider running sfc /scannow.", "Error"),
-        [0xC0000005] = ("Access violation", "The process faulted while accessing memory during startup.", "Check shader/config caches, GPU drivers, DEP/Exploit Protection and application integrity.", "Error"),
-        [0xC000001D] = ("Illegal instruction", "The binary executed an instruction unsupported by this CPU.", "Check the application's CPU requirements and install an architecture-compatible build.", "Error"),
-        [0xC000012F] = ("Invalid image", "The executable or a loaded DLL is not a valid MZ/PE image.", "Quarantine the corrupt local DLL and reinstall the owning runtime or application.", "Error"),
-        [0xE0434352] = ("Unhandled .NET exception", "The CLR terminated the process because an unhandled managed exception escaped.", "Inspect the application's own logs and install the required .NET runtime.", "Error"),
-        [0xC00000FD] = ("Stack overflow", "The process exhausted its native stack during startup.", "Check startup plugins, recursive configuration and the application's crash logs.", "Error")
-    };
+    // The explanation table lives in CrashCodeKnowledgeBase so the launch monitor and CrashFix
+    // never drift apart. The eight loader/runtime codes keep their original wording.
+
 
     public async Task<LaunchMonitorResult> LaunchAsync(string executablePath, TimeSpan? waitTimeout = null, CancellationToken cancellationToken = default)
     {
@@ -112,7 +104,7 @@ public sealed class CrashMonitorService
                 result.Suggestion = "No startup crash was captured.";
                 result.Severity = "Success";
             }
-            else if (Diagnoses.TryGetValue(code, out var diagnosis))
+            else if (CrashCodeKnowledgeBase.Resolve(code) is { } diagnosis)
             {
                 result.Headline = diagnosis.Headline;
                 result.Diagnosis = diagnosis.Diagnosis;

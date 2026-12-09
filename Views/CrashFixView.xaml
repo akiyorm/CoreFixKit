@@ -1,0 +1,344 @@
+<UserControl x:Class="WhyCantIDelete.Views.CrashFixView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             mc:Ignorable="d">
+    <UserControl.Resources>
+        <!-- Row button: flat surface, GPU-only hover feedback (background swap + opacity). -->
+        <Style x:Key="CrashRowButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="RowSurface"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="Transparent"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="7,6">
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="RowSurface" Property="Background" Value="#161C26" />
+                                <Setter TargetName="RowSurface" Property="BorderBrush" Value="#22303C" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="CrashSeverityBadge" TargetType="Border">
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="5,1" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid x:Name="PageCrash">
+        <!-- ============================================================
+             IDLE HERO
+             ============================================================ -->
+        <Grid x:Name="CrashIdleHero">
+            <Grid.RenderTransform>
+                <TranslateTransform x:Name="CrashIdleSlide" Y="0" />
+            </Grid.RenderTransform>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="16,4,10,16">
+                <StackPanel Margin="0,10,0,0">
+                    <Grid Width="132" Height="132" HorizontalAlignment="Center">
+                        <Ellipse x:Name="CrashHalo" Width="120" Height="120" Opacity="0.22" CacheMode="BitmapCache" RenderTransformOrigin="0.5,0.5">
+                            <Ellipse.Fill>
+                                <RadialGradientBrush>
+                                    <GradientStop Color="#66EF4444" Offset="0" />
+                                    <GradientStop Color="#00EF4444" Offset="1" />
+                                </RadialGradientBrush>
+                            </Ellipse.Fill>
+                        </Ellipse>
+                        <Ellipse Width="122" Height="122" Stroke="{StaticResource AccentCyanBrush}" StrokeThickness="1.1" StrokeDashArray="20 9 3 9" Opacity="0.55" />
+                        <Ellipse Width="96" Height="96" Fill="#10141A" Stroke="{StaticResource BorderBrush}" StrokeThickness="1" />
+                        <Viewbox Width="52" Height="52" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Path Data="M3,12 H7.5 L10,5.5 L13.5,18.5 L16.5,10.5 H21"
+                                  Stroke="{StaticResource AccentCyanBrush}"
+                                  StrokeThickness="1.9"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"
+                                  Fill="Transparent" />
+                        </Viewbox>
+                    </Grid>
+
+                    <TextBlock Text="Drop a crash report, dump or executable"
+                               Margin="0,14,0,0"
+                               HorizontalAlignment="Center"
+                               FontSize="15"
+                               FontWeight="SemiBold"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               Foreground="{StaticResource TextPrimaryBrush}" />
+                    <TextBlock Text="Reads Windows Error Reporting .wer files, .dmp minidumps and live NTSTATUS exits — then validates the faulting module."
+                               Margin="0,6,0,0"
+                               Width="300"
+                               HorizontalAlignment="Center"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               FontSize="11"
+                               LineHeight="16"
+                               Foreground="{StaticResource TextSecondaryBrush}" />
+
+                    <Grid Margin="0,14,0,0" Width="300">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Style="{StaticResource SelectPickerButton}" Height="40" Click="CrashBrowseReport_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Viewbox Width="14" Height="14" Margin="0,-1,8,0" VerticalAlignment="Center">
+                                    <Path Data="M5,3 H14 L19,8 V21 H5 Z M14,3 V8 H19"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1.5"
+                                          StrokeLineJoin="Round"
+                                          Fill="Transparent" />
+                                </Viewbox>
+                                <TextBlock Text="Select report" />
+                            </StackPanel>
+                        </Button>
+                        <Button Grid.Column="2" Style="{StaticResource SelectPickerButton}" Height="40" Click="CrashMonitorExe_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Viewbox Width="14" Height="14" Margin="0,-1,8,0" VerticalAlignment="Center">
+                                    <Path Data="M8,4 L18,12 L8,20 Z"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1.6"
+                                          StrokeLineJoin="Round"
+                                          Fill="Transparent" />
+                                </Viewbox>
+                                <TextBlock Text="Monitor .exe" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <Button Content="Scan recent crashes on this PC"
+                            Margin="0,9,0,0"
+                            HorizontalAlignment="Center"
+                            Style="{StaticResource LinkButton}"
+                            Click="CrashScanRecent_Click" />
+
+                    <Border Margin="0,12,0,0" Padding="10,6" HorizontalAlignment="Center" CornerRadius="9" Background="#101318" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+                        <TextBlock Text="WER reports · Minidumps · Live launch monitor" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" />
+                    </Border>
+
+                    <!-- RECENT CRASHES -->
+                    <StackPanel x:Name="CrashRecentSection" Margin="0,16,0,0" Visibility="Collapsed">
+                        <Grid Margin="4,0,4,7">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="RECENT CRASHES" Style="{StaticResource GroupHeading}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="CrashRecentCount" Grid.Column="1" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" />
+                        </Grid>
+                        <Border Style="{StaticResource Card}" Padding="6">
+                            <ItemsControl x:Name="CrashRecentList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Style="{StaticResource CrashRowButton}" Tag="{Binding}" Click="RecentCrash_Click">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding ApplicationText}" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextPrimaryBrush}" />
+                                                    <TextBlock Text="{Binding SubtitleText}" Margin="0,2,0,0" FontSize="9" FontFamily="Cascadia Mono, Consolas" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextMutedBrush}" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                                    <TextBlock Text="{Binding TimeText}" FontSize="8.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,7,0" />
+                                                    <Border Background="#141A22" BorderBrush="{Binding SeverityBrush}" BorderThickness="1" CornerRadius="5" Padding="4,1">
+                                                        <TextBlock Text="{Binding SourceText}" FontSize="8" FontWeight="Bold" Foreground="{Binding SeverityBrush}" />
+                                                    </Border>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Border>
+                        <TextBlock x:Name="CrashRecentEmpty" Visibility="Collapsed" Margin="6,4,0,0" FontSize="10" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}"
+                                   Text="No crash report was found in the Windows Error Reporting archive. Drop a .wer or .dmp file instead." />
+                    </StackPanel>
+
+                    <Border x:Name="CrashBusyCard" Style="{StaticResource Card}" Margin="0,12,0,0" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock x:Name="CrashBusyText" Text="Analyzing crash record…" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <ProgressBar Height="4" IsIndeterminate="True" Margin="0,8,0,0" Foreground="{StaticResource AccentCyanBrush}" Background="#16202A" BorderThickness="0" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+
+        <!-- ============================================================
+             RESULTS
+             ============================================================ -->
+        <ScrollViewer x:Name="CrashResultsScroll" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="16,4,10,16">
+            <ScrollViewer.RenderTransform>
+                <TranslateTransform x:Name="CrashResultsSlide" Y="0" />
+            </ScrollViewer.RenderTransform>
+            <StackPanel>
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button Grid.Column="0" Content="←  New analysis" Style="{StaticResource LinkButton}" HorizontalAlignment="Left" Click="CrashReset_Click" />
+                    <Button x:Name="CrashOpenCoreFixButton" Grid.Column="1" Content="Open in CoreFixLib" Style="{StaticResource LinkButton}" HorizontalAlignment="Right" Click="CrashOpenCoreFix_Click" Visibility="Collapsed" />
+                </Grid>
+
+                <!-- SIGNATURE / ASSESSMENT -->
+                <Border Style="{StaticResource Card}" Padding="14">
+                    <StackPanel>
+                        <TextBlock Text="CRASH SIGNATURE" Style="{StaticResource GroupHeading}" Margin="0,0,0,8" />
+                        <TextBlock x:Name="CrashHeadline" Text="Crash recorded" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                            <Border x:Name="CrashSeverityBadge" Style="{StaticResource CrashSeverityBadge}" BorderBrush="{StaticResource AccentBlueBrush}">
+                                <TextBlock x:Name="CrashSeverityText" Text="INFO" FontSize="8.5" FontWeight="Bold" Foreground="{StaticResource AccentBlueBrush}" />
+                            </Border>
+                            <Border Style="{StaticResource CrashSeverityBadge}" BorderBrush="#2C4A5C" Background="#0E1A22" Margin="6,0,0,0">
+                                <TextBlock x:Name="CrashSourceBadge" Text="WER" FontSize="8.5" FontWeight="Bold" Foreground="#7DD3FC" />
+                            </Border>
+                            <Border Style="{StaticResource CrashSeverityBadge}" BorderBrush="#2D3646" Background="#141A22" Margin="6,0,0,0">
+                                <TextBlock x:Name="CrashCodeBadge" Text="0x00000000" FontFamily="Cascadia Mono, Consolas" FontSize="8.5" FontWeight="Bold" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </Border>
+                        </StackPanel>
+
+                        <TextBlock x:Name="CrashDiagnosis" Margin="0,9,0,0" TextWrapping="Wrap" FontSize="11" LineHeight="16" Foreground="{StaticResource TextSecondaryBrush}" />
+                        <TextBlock x:Name="CrashSuggestion" Margin="0,7,0,0" TextWrapping="Wrap" FontSize="10.5" LineHeight="15" Foreground="{StaticResource AmberTextBrush}" />
+
+                        <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,11,0,9" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="APPLICATION" FontSize="8" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" />
+                                <TextBlock x:Name="CrashApplicationName" Text="—" Margin="0,2,0,0" FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="EVENT TIME" Margin="0,7,0,0" FontSize="8" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" />
+                                <TextBlock x:Name="CrashEventTime" Text="—" Margin="0,2,0,0" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="10,0,0,0">
+                                <TextBlock Text="EXCEPTION" FontSize="8" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" />
+                                <TextBlock x:Name="CrashExceptionName" Text="—" Margin="0,2,0,0" FontSize="10.5" TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="PROCESS ARCH" Margin="0,7,0,0" FontSize="8" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" />
+                                <TextBlock x:Name="CrashProcessArch" Text="unknown" Margin="0,2,0,0" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- FAULTING MODULE -->
+                <Border Style="{StaticResource Card}" Margin="0,10,0,0" Padding="14">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="FAULTING MODULE" Style="{StaticResource GroupHeading}" Margin="0,0,0,6" VerticalAlignment="Center" />
+                            <Border Grid.Column="1" x:Name="CrashModuleStateBadge" Style="{StaticResource CrashSeverityBadge}" BorderBrush="{StaticResource AccentBlueBrush}">
+                                <TextBlock x:Name="CrashModuleStateText" Text="NOT RECORDED" FontSize="8.5" FontWeight="Bold" Foreground="{StaticResource AccentBlueBrush}" />
+                            </Border>
+                        </Grid>
+                        <TextBlock x:Name="CrashModuleName" Text="—" FontFamily="Cascadia Mono, Consolas" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" />
+                        <TextBlock x:Name="CrashModulePath" Text="" Margin="0,3,0,0" FontFamily="Cascadia Mono, Consolas" FontSize="9" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" />
+                        <Grid Margin="0,9,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="OFFSET" FontSize="8" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" />
+                                <TextBlock x:Name="CrashModuleOffset" Text="—" Margin="0,2,0,0" FontFamily="Cascadia Mono, Consolas" FontSize="9.5" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                <TextBlock Text="ARCH" FontSize="8" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" />
+                                <TextBlock x:Name="CrashModuleArch" Text="—" Margin="0,2,0,0" FontFamily="Cascadia Mono, Consolas" FontSize="9.5" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="8,0,0,0">
+                                <TextBlock Text="SIZE" FontSize="8" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" />
+                                <TextBlock x:Name="CrashModuleSize" Text="—" Margin="0,2,0,0" FontFamily="Cascadia Mono, Consolas" FontSize="9.5" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock x:Name="CrashModuleEvidence" Margin="0,9,0,0" TextWrapping="Wrap" FontSize="9.5" LineHeight="14" Foreground="{StaticResource TextSecondaryBrush}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- FINDINGS -->
+                <TextBlock Text="FINDINGS" Style="{StaticResource GroupHeading}" Margin="4,14,4,7" />
+                <Border Style="{StaticResource Card}" Padding="8">
+                    <ItemsControl x:Name="CrashFindings">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="#101318" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="10" Padding="9" Margin="0,0,0,6">
+                                    <StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Title}" FontSize="11" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" />
+                                            <Border Grid.Column="1" Style="{StaticResource CrashSeverityBadge}" BorderBrush="{Binding SeverityBrush}" Margin="8,0,0,0">
+                                                <TextBlock Text="{Binding SeverityText}" FontSize="8.5" FontWeight="Bold" Foreground="{Binding SeverityBrush}" />
+                                            </Border>
+                                        </Grid>
+                                        <TextBlock Text="{Binding Detail}" Margin="0,4,0,0" TextWrapping="Wrap" FontSize="9.5" LineHeight="14" Foreground="{StaticResource TextSecondaryBrush}" />
+                                        <TextBlock Text="{Binding RemediationText}" Margin="0,4,0,0" TextWrapping="Wrap" FontSize="9.5" LineHeight="14" Foreground="{StaticResource AmberTextBrush}" Visibility="{Binding HasRemediation, Converter={StaticResource BoolToVis}}" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+
+                <!-- RECOMMENDATIONS -->
+                <TextBlock Text="RECOMMENDATIONS" Style="{StaticResource GroupHeading}" Margin="4,14,4,7" />
+                <Border Style="{StaticResource Card}" Padding="12">
+                    <ItemsControl x:Name="CrashRecommendations">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,3">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Ellipse Width="4" Height="4" Margin="0,5,7,0" VerticalAlignment="Top" Fill="{StaticResource AccentCyanBrush}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding}" TextWrapping="Wrap" FontSize="10" LineHeight="15" Foreground="{StaticResource TextSecondaryBrush}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+
+                <Grid Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="7" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Button Grid.Column="0" Content="Copy Report" Style="{StaticResource GhostButton}" Height="34" Click="CrashCopyReport_Click" />
+                    <Button Grid.Column="2" Content="Export Report..." Style="{StaticResource GhostButton}" Height="34" Click="CrashExportReport_Click" />
+                </Grid>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

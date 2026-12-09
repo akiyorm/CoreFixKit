@@ -16,7 +16,8 @@ public enum AppPage
     Inspector = 2,
     Settings = 3,
     CoreFixLib = 4,
-    Updates = 5
+    CrashFix = 5,
+    Updates = 6
 }
 
 /// <summary>Visual state of the Page 1 orb.</summary>
@@ -116,6 +117,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         AppPage.Inspector => "Inspector",
         AppPage.Settings => "Settings",
         AppPage.CoreFixLib => "CoreFixLib",
+        AppPage.CrashFix => "CrashFix",
         AppPage.Updates => "Updates",
         _ => "DeleteFix"
     };

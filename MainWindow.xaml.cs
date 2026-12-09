@@ -65,6 +65,12 @@ public partial class MainWindow : Window
 
         UpdatesPageView.ToastRequested += ShowToast;
         CoreFixLibPageView.ToastRequested += ShowToast;
+        CrashFixPageView.ToastRequested += ShowToast;
+        CrashFixPageView.OpenInCoreFixRequested = async path =>
+        {
+            await NavigateAsync(AppPage.CoreFixLib);
+            await CoreFixLibPageView.LoadAndAnalyzePath(path);
+        };
         DeleteFixPageView.ToastRequested += ShowToast;
         DeleteFixPageView.PageChanged += DeleteFixPage_PageChanged;
         DeleteFixPageView.ParticleWhooshRequested += AnimateParticles;
@@ -432,6 +438,11 @@ public partial class MainWindow : Window
 
             _viewModel.CurrentPage = page;
             UpdateChrome();
+
+            if (page == AppPage.CrashFix)
+            {
+                _ = CrashFixPageView.OnActivatedAsync();
+            }
         }
         finally
         {
@@ -453,6 +464,7 @@ public partial class MainWindow : Window
         {
             AppPage.Settings => PageSettings,
             AppPage.CoreFixLib => CoreFixLibPageView,
+            AppPage.CrashFix => CrashFixPageView,
             _ => UpdatesPageView
         };
     }
@@ -790,6 +802,11 @@ public partial class MainWindow : Window
             DropOverlayHeadline.Text = "Drop to analyze binaries & runtimes";
             DropOverlaySubtitle.Text = ".exe, .dll, or application folder";
         }
+        else if (_viewModel.CurrentPage == AppPage.CrashFix)
+        {
+            DropOverlayHeadline.Text = "Drop to analyze the crash";
+            DropOverlaySubtitle.Text = ".wer report, .dmp minidump or .exe to monitor";
+        }
         else if (_viewModel.IsSettingsPage || _viewModel.CurrentPage == AppPage.Updates)
         {
             DropOverlayHeadline.Text = "Drop .exe to diagnose or file to unlock";
@@ -959,9 +976,29 @@ public partial class MainWindow : Window
     private async void RouteDroppedPathAsync(string path)
     {
         if (!PathExists(path)) return;
+
+        string extension = Path.GetExtension(path);
+        bool isCrashRecord =
+            extension.Equals(".wer", StringComparison.OrdinalIgnoreCase) ||
+            extension.Equals(".dmp", StringComparison.OrdinalIgnoreCase) ||
+            extension.Equals(".mdmp", StringComparison.OrdinalIgnoreCase);
+
+        // Crash records only make sense in CrashFix: route them there from every page.
+        if (isCrashRecord)
+        {
+            await NavigateAsync(AppPage.CrashFix);
+            await CrashFixPageView.LoadAndAnalyzePath(path);
+            return;
+        }
+
+        if (_viewModel.CurrentPage == AppPage.CrashFix)
+        {
+            await CrashFixPageView.LoadAndAnalyzePath(path);
+            return;
+        }
+
         if (_viewModel.IsSettingsPage || _viewModel.CurrentPage == AppPage.Updates)
         {
-            string extension = Path.GetExtension(path);
             if (extension.Equals(".exe", StringComparison.OrdinalIgnoreCase) || extension.Equals(".dll", StringComparison.OrdinalIgnoreCase))
             {
                 await NavigateAsync(AppPage.CoreFixLib);
@@ -1173,6 +1210,9 @@ public partial class MainWindow : Window
     private async void CoreFixTab_Click(object sender, RoutedEventArgs e)
         => await NavigateAsync(AppPage.CoreFixLib);
 
+    private async void CrashFixTab_Click(object sender, RoutedEventArgs e)
+        => await NavigateAsync(AppPage.CrashFix);
+
     private async void UpdatesTab_Click(object sender, RoutedEventArgs e)
         => await NavigateAsync(AppPage.Updates);
 
@@ -1180,10 +1220,12 @@ public partial class MainWindow : Window
     {
         bool delete = _viewModel.CurrentPage is AppPage.Home or AppPage.Results or AppPage.Inspector;
         bool core = _viewModel.CurrentPage == AppPage.CoreFixLib;
+        bool crash = _viewModel.CurrentPage == AppPage.CrashFix;
         bool updates = _viewModel.CurrentPage == AppPage.Updates;
 
         SetDockState(DeleteFixTabButton, delete);
         SetDockState(CoreFixTabButton, core);
+        SetDockState(CrashFixTabButton, crash);
         SetDockState(UpdatesTabButton, updates);
     }
 

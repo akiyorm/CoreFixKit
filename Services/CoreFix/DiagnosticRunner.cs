@@ -45,6 +45,50 @@ public static class DiagnosticRunner
     }
 
     /// <summary>
+    /// Headless --analyze-crash entry point. Accepts a .wer report, a .dmp minidump or an .exe to
+    /// monitor. With no target (or <c>--list</c>) it returns the recent crash inventory instead.
+    /// Every key and message is en-US and carries the versioned CoreFix schema.
+    /// </summary>
+    public static int RunAnalyzeCrash(string? target)
+    {
+        string? trimmed = target?.Trim().Trim('"');
+
+        try
+        {
+            if (string.IsNullOrWhiteSpace(trimmed) ||
+                string.Equals(trimmed, "--list", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(trimmed, "list", StringComparison.OrdinalIgnoreCase))
+            {
+                var inventoryService = new CrashAnalysisService();
+                IReadOnlyList<CrashRecord> records = inventoryService.ScanRecentCrashes(CrashListLimit);
+
+                WriteRaw(CrashReportService.BuildInventoryJson(records, CrashListLimit));
+                return 0;
+            }
+
+            var service = new CrashAnalysisService();
+            CrashAnalysisResult result = service.AnalyzeAsync(trimmed).GetAwaiter().GetResult();
+
+            WriteRaw(CrashReportService.BuildJsonReport(result));
+            return result.Success ? 0 : 1;
+        }
+        catch (Exception ex)
+        {
+            Write(new
+            {
+                schemaVersion = CoreFixSchema.Version,
+                reportType = CoreFixSchema.CrashAnalysisReportType,
+                success = false,
+                inputPath = trimmed,
+                error = ex.GetType().Name + ": " + ex.Message
+            });
+            return 1;
+        }
+    }
+
+    private const int CrashListLimit = 25;
+
+    /// <summary>
     /// Complete --diagnose-pe payload serialized exactly as the CLI emits it. Purely additive
     /// over the original schema: no existing key is renamed or removed.
     /// </summary>
@@ -183,8 +227,12 @@ public static class DiagnosticRunner
             : $"winget install --id {packageId} --exact --accept-package-agreements --accept-source-agreements";
 
     private static void Write(object value)
+        => WriteRaw(JsonSerializer.Serialize(value, Options));
+
+    /// <summary>Writes an already-serialized JSON payload to the invoking console.</summary>
+    private static void WriteRaw(string json)
     {
-        string json = JsonSerializer.Serialize(value, Options) + Environment.NewLine;
+        json += Environment.NewLine;
         try
         {
             // WPF is a WinExe and normally has no console. Reattach the invoking

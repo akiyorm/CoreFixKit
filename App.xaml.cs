@@ -35,6 +35,15 @@ public partial class App : Application
         }
 
         if (e.Args.Length > 0 &&
+            string.Equals(e.Args[0], "--analyze-crash", StringComparison.OrdinalIgnoreCase))
+        {
+            string target = e.Args.Length > 1 ? e.Args[1] : string.Empty;
+            int exitCode = DiagnosticRunner.RunAnalyzeCrash(target);
+            Shutdown(exitCode);
+            return;
+        }
+
+        if (e.Args.Length > 0 &&
             string.Equals(e.Args[0], "--monitor-exit", StringComparison.OrdinalIgnoreCase))
         {
             string target = e.Args.Length > 1 ? e.Args[1] : string.Empty;
