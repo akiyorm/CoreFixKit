@@ -45,6 +45,7 @@ public partial class MainWindow : Window
     private Storyboard? _coreRadarOuter;
     private Storyboard? _coreRadarInner;
     private Storyboard? _coreRadarHalo;
+    private Storyboard? _particleAmbient;
 
     private CancellationTokenSource? _scanCts;
     private bool _initialized;
@@ -87,7 +88,9 @@ public partial class MainWindow : Window
         _coreRadarOuter = (Storyboard)FindResource("CoreRadarOuter");
         _coreRadarInner = (Storyboard)FindResource("CoreRadarInner");
         _coreRadarHalo = (Storyboard)FindResource("CoreRadarHalo");
+        _particleAmbient = (Storyboard)FindResource("ParticleAmbient");
         StartCoreRadar();
+        _particleAmbient.Begin(this, true);
         _adminDragTimer.Tick += AdminDragTimer_Tick;
 
         UpdatePrimaryDock();

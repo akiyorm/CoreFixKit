@@ -187,4 +187,10 @@
         <DoubleAnimation Storyboard.TargetName="CoreRadarHalo" Storyboard.TargetProperty="Opacity" From="0.35" To="0.75" Duration="0:0:2.8" AutoReverse="True" RepeatBehavior="Forever" />
     </Storyboard>
 
+    <Storyboard x:Key="ParticleAmbient" Timeline.DesiredFrameRate="60">
+        <DoubleAnimation Storyboard.TargetName="ParticleLayer" Storyboard.TargetProperty="Opacity" From="0.08" To="0.16" Duration="0:0:3.8" AutoReverse="True" RepeatBehavior="Forever">
+            <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut" /></DoubleAnimation.EasingFunction>
+        </DoubleAnimation>
+    </Storyboard>
+
 </ResourceDictionary>
