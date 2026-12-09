@@ -73,6 +73,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        PreviewMouseLeftButtonDown += MainWindow_PreviewMouseLeftButtonDown;
 
         _settings = AppSettings.Load();
         _viewModel = new MainViewModel(_settings);
@@ -256,15 +257,56 @@ public partial class MainWindow : Window
         }
     }
 
-    // PreviewMouseLeftButtonDown (tunnel) fires top-down before any child sees the event.
-    // This is the only reliable drag hook for AllowsTransparency="True" layered windows.
-    private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    private void MainWindow_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        => TryBeginTitleBarDrag(e);
+
+    private void TitleBarDragSurface_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        => TryBeginTitleBarDrag(e);
+
+    private void TryBeginTitleBarDrag(MouseButtonEventArgs e)
     {
+        if (e.Handled || e.ChangedButton != MouseButton.Left || e.ButtonState != MouseButtonState.Pressed)
+        {
+            return;
+        }
+
+        Point posInTitleBar = e.GetPosition(TitleBarContainer);
+        if (posInTitleBar.X < 0 || posInTitleBar.Y < 0 ||
+            posInTitleBar.X > TitleBarContainer.ActualWidth ||
+            posInTitleBar.Y > TitleBarContainer.ActualHeight)
+        {
+            return;
+        }
+
+        // Exclude right-side interactive buttons panel by bounds AND visual tree
+        if (HeaderButtonsPanel.IsVisible && HeaderButtonsPanel.ActualWidth > 0)
+        {
+            Point posInButtons = e.GetPosition(HeaderButtonsPanel);
+            if (posInButtons.X >= 0 && posInButtons.Y >= 0 &&
+                posInButtons.X <= HeaderButtonsPanel.ActualWidth &&
+                posInButtons.Y <= HeaderButtonsPanel.ActualHeight)
+            {
+                return;
+            }
+        }
+
+        if (BackButton.IsVisible && BackButton.ActualWidth > 0)
+        {
+            Point posInBack = e.GetPosition(BackButton);
+            if (posInBack.X >= 0 && posInBack.Y >= 0 &&
+                posInBack.X <= BackButton.ActualWidth &&
+                posInBack.Y <= BackButton.ActualHeight)
+            {
+                return;
+            }
+        }
+
         DependencyObject? current = e.OriginalSource as DependencyObject;
         while (current != null)
         {
             if (current is System.Windows.Controls.Primitives.ButtonBase ||
-                ReferenceEquals(current, HeaderButtonsPanel))
+                ReferenceEquals(current, HeaderButtonsPanel) ||
+                ReferenceEquals(current, BackButton))
             {
                 return;
             }
@@ -274,17 +316,14 @@ public partial class MainWindow : Window
                 : LogicalTreeHelper.GetParent(current);
         }
 
-        if (e.ChangedButton == MouseButton.Left && e.ButtonState == MouseButtonState.Pressed)
+        e.Handled = true;
+        try
         {
-            e.Handled = true;
-            try
-            {
-                DragMove();
-            }
-            catch (InvalidOperationException)
-            {
-                // Mouse button was released before DragMove entered the move loop.
-            }
+            DragMove();
+        }
+        catch (InvalidOperationException)
+        {
+            // Mouse button was released before DragMove started.
         }
     }
 
