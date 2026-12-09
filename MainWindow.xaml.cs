@@ -172,6 +172,11 @@ public partial class MainWindow : Window
             int message = unchecked((int)wParam.ToInt64());
             if (message == NativeMethods.WM_LBUTTONDOWN)
             {
+                // A new press always starts a fresh drag session. Without this,
+                // the "drop finished" latch from the previous drop could survive
+                // and suppress the overlay on the second and later drags.
+                _adminDropCompleted = false;
+
                 // Remember where the press started. A press outside this window
                 // that is followed by a hover here is an external file drag; a
                 // press inside the window is a normal click and must not raise
@@ -182,6 +187,7 @@ public partial class MainWindow : Window
             }
             else if (message == NativeMethods.WM_LBUTTONUP)
             {
+                _adminDropCompleted = false;
                 Volatile.Write(ref _globalLeftButtonDown, 0);
                 Volatile.Write(ref _hasLeftDownPoint, 0);
             }
@@ -733,18 +739,18 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (_adminDropCompleted)
-        {
-            DropOverlay.Visibility = Visibility.Collapsed;
-            return;
-        }
-
         bool leftDown = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) != 0;
 
         if (!leftDown)
         {
             _adminDropCompleted = false;
             ResetDragOverlay();
+            return;
+        }
+
+        if (_adminDropCompleted)
+        {
+            DropOverlay.Visibility = Visibility.Collapsed;
             return;
         }
 
