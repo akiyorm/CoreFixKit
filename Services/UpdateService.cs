@@ -39,7 +39,7 @@ public sealed class UpdateService
         get
         {
             Version? version = Assembly.GetExecutingAssembly().GetName().Version;
-            return version is null ? "0.0.6" : version.ToString(3);
+            return version is null ? "0.0.8" : version.ToString(3);
         }
     }
 

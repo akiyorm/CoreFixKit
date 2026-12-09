@@ -69,6 +69,9 @@ internal static class NativeMethods
     internal const uint WM_DROPFILES = 0x0233;
     internal const uint WM_COPYDATA = 0x004A;
     internal const uint WM_COPYGLOBALDATA = 0x0049;
+    internal const uint WM_SETCURSOR = 0x0020;
+    internal const uint WM_NCHITTEST = 0x0084;
+    internal const int VK_LBUTTON = 0x01;
 
     internal const uint PROCESS_VM_READ = 0x0010;
     internal const uint PROCESS_QUERY_INFORMATION_AND_VM_READ =
@@ -251,6 +254,26 @@ internal static class NativeMethods
 
     [DllImport("shell32.dll")]
     internal static extern void DragFinish(IntPtr hDrop);
+
+    [DllImport("user32.dll")]
+    internal static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    internal static extern short GetAsyncKeyState(int virtualKey);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct POINT { public int X; public int Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetCursorPos(out POINT point);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
 
     // ------------------------------------------------------------- ntdll
 

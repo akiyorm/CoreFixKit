@@ -175,4 +175,16 @@
         </DoubleAnimation>
     </Storyboard>
 
+    <Storyboard x:Key="CoreRadarOuter" Timeline.DesiredFrameRate="60">
+        <DoubleAnimation Storyboard.TargetName="CoreRadarOuterRotate" Storyboard.TargetProperty="Angle" From="0" To="360" Duration="0:0:24" RepeatBehavior="Forever" />
+    </Storyboard>
+    <Storyboard x:Key="CoreRadarInner" Timeline.DesiredFrameRate="60">
+        <DoubleAnimation Storyboard.TargetName="CoreRadarInnerRotate" Storyboard.TargetProperty="Angle" From="0" To="-360" Duration="0:0:16" RepeatBehavior="Forever" />
+    </Storyboard>
+    <Storyboard x:Key="CoreRadarHalo" Timeline.DesiredFrameRate="60">
+        <DoubleAnimation Storyboard.TargetName="CoreRadarHaloScale" Storyboard.TargetProperty="ScaleX" From="0.94" To="1.06" Duration="0:0:2.8" AutoReverse="True" RepeatBehavior="Forever" />
+        <DoubleAnimation Storyboard.TargetName="CoreRadarHaloScale" Storyboard.TargetProperty="ScaleY" From="0.94" To="1.06" Duration="0:0:2.8" AutoReverse="True" RepeatBehavior="Forever" />
+        <DoubleAnimation Storyboard.TargetName="CoreRadarHalo" Storyboard.TargetProperty="Opacity" From="0.35" To="0.75" Duration="0:0:2.8" AutoReverse="True" RepeatBehavior="Forever" />
+    </Storyboard>
+
 </ResourceDictionary>

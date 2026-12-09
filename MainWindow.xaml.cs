@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using System.Text;
 using WhyCantIDelete.Dialogs;
 using WhyCantIDelete.Interop;
@@ -40,6 +41,9 @@ public partial class MainWindow : Window
     private Storyboard? _orbScanPulse;
     private Storyboard? _orbSweep;
     private Storyboard? _orbBreathe;
+    private Storyboard? _coreRadarOuter;
+    private Storyboard? _coreRadarInner;
+    private Storyboard? _coreRadarHalo;
 
     private CancellationTokenSource? _scanCts;
     private bool _initialized;
@@ -48,6 +52,7 @@ public partial class MainWindow : Window
     private DependencyAuditResult? _coreResult;
     private AppPage _previousPrimaryPage = AppPage.CoreFixLib;
     private HwndSource? _hwndSource;
+    private readonly DispatcherTimer _adminDragTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(40) };
 
     public MainWindow()
     {
@@ -74,6 +79,11 @@ public partial class MainWindow : Window
         _orbScanPulse = (Storyboard)FindResource("OrbScanPulse");
         _orbSweep = (Storyboard)FindResource("OrbSweep");
         _orbBreathe = (Storyboard)FindResource("OrbCoreBreathe");
+        _coreRadarOuter = (Storyboard)FindResource("CoreRadarOuter");
+        _coreRadarInner = (Storyboard)FindResource("CoreRadarInner");
+        _coreRadarHalo = (Storyboard)FindResource("CoreRadarHalo");
+        StartCoreRadar();
+        _adminDragTimer.Tick += AdminDragTimer_Tick;
 
         UpdatePrimaryDock();
     }
@@ -154,6 +164,7 @@ public partial class MainWindow : Window
                 _hwndSource.RemoveHook(WindowMessageHook);
                 _hwndSource = null;
             }
+            _adminDragTimer.Stop();
         }
         catch
         {
@@ -337,7 +348,20 @@ public partial class MainWindow : Window
             : (Brush)FindResource("TextSecondaryBrush");
         AnimateGear(_viewModel.IsSettingsPage ? 45 : 0);
         UpdateDropOverlayText();
+        UpdateAdminDragTimer();
         UpdatePrimaryDock();
+    }
+
+    private void UpdateAdminDragTimer()
+    {
+        if (ProcessInspector.IsAdministrator && IsDropEnabledPage() && WindowState != WindowState.Minimized)
+        {
+            _adminDragTimer.Start();
+        }
+        else
+        {
+            ResetDragOverlay();
+        }
     }
 
     private void UpdateDropOverlayText()
@@ -401,6 +425,13 @@ public partial class MainWindow : Window
         GearRotate.BeginAnimation(RotateTransform.AngleProperty, animation);
     }
 
+    private void StartCoreRadar()
+    {
+        _coreRadarOuter?.Begin(this, true);
+        _coreRadarInner?.Begin(this, true);
+        _coreRadarHalo?.Begin(this, true);
+    }
+
     // ------------------------------------------------------------------ target selection
 
     private async void BrowseFile_Click(object sender, RoutedEventArgs e)
@@ -437,6 +468,11 @@ public partial class MainWindow : Window
 
     private IntPtr WindowMessageHook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if ((uint)message is NativeMethods.WM_SETCURSOR or NativeMethods.WM_NCHITTEST)
+        {
+            if (ProcessInspector.IsAdministrator && IsDropEnabledPage()) _adminDragTimer.Start();
+        }
+
         if ((uint)message != NativeMethods.WM_DROPFILES)
         {
             return IntPtr.Zero;
@@ -444,6 +480,11 @@ public partial class MainWindow : Window
 
         try
         {
+            if (!IsDropEnabledPage())
+            {
+                handled = true;
+                return IntPtr.Zero;
+            }
             uint count = NativeMethods.DragQueryFileW(wParam, 0xFFFFFFFF, null!, 0);
             if (count > 0)
             {
@@ -459,6 +500,26 @@ public partial class MainWindow : Window
             handled = true;
         }
         return IntPtr.Zero;
+    }
+
+    private bool IsDropEnabledPage() => _viewModel.CurrentPage is AppPage.Home or AppPage.CoreFixLib;
+
+    private void AdminDragTimer_Tick(object? sender, EventArgs e)
+    {
+        if (!ProcessInspector.IsAdministrator || !IsDropEnabledPage() ||
+            NativeMethods.GetForegroundWindow() == new WindowInteropHelper(this).Handle ||
+            (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) == 0 ||
+            !NativeMethods.GetCursorPos(out NativeMethods.POINT point) ||
+            !NativeMethods.GetWindowRect(new WindowInteropHelper(this).Handle, out NativeMethods.RECT rect) ||
+            point.X < rect.Left || point.X >= rect.Right || point.Y < rect.Top || point.Y >= rect.Bottom)
+        {
+            ResetDragOverlay();
+            _adminDragTimer.Stop();
+            return;
+        }
+
+        UpdateDropOverlayText();
+        DropOverlay.Visibility = Visibility.Visible;
     }
 
     private async void RouteDroppedPathAsync(string path)
@@ -508,13 +569,38 @@ public partial class MainWindow : Window
 
     private void Window_MouseLeave(object sender, MouseEventArgs e) => ResetDragOverlay();
 
+    private void Window_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (ParticleTranslate is null)
+        {
+            return;
+        }
+
+        Point point = e.GetPosition(PageHost);
+        double x = (point.X - PageHost.ActualWidth / 2d) * 0.018;
+        double y = (point.Y - PageHost.ActualHeight / 2d) * 0.018;
+        ParticleTranslate.X = Math.Clamp(x, -6d, 6d);
+        ParticleTranslate.Y = Math.Clamp(y, -6d, 6d);
+    }
+
     private void Window_Deactivated(object? sender, EventArgs e) => ResetDragOverlay();
 
-    private void ResetDragOverlay() => DropOverlay.Visibility = Visibility.Collapsed;
+    private void ResetDragOverlay()
+    {
+        DropOverlay.Visibility = Visibility.Collapsed;
+        _adminDragTimer.Stop();
+    }
 
     private async void Window_Drop(object sender, DragEventArgs e)
     {
         ResetDragOverlay();
+
+        if (!IsDropEnabledPage())
+        {
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
 
         if (!e.Data.GetDataPresent(DataFormats.FileDrop))
         {
@@ -543,6 +629,14 @@ public partial class MainWindow : Window
 
     private void UpdateDragState(DragEventArgs e)
     {
+        if (!IsDropEnabledPage())
+        {
+            e.Effects = DragDropEffects.None;
+            ResetDragOverlay();
+            e.Handled = true;
+            return;
+        }
+
         if (e.Data.GetDataPresent(DataFormats.FileDrop))
         {
             e.Effects = DragDropEffects.Copy;
