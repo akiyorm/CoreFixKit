@@ -62,6 +62,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _updateStatusText = "CoreFixKit is up to date";
     private string? _releaseUrl;
 
+    // Single source of truth for the displayed version. Seeded from the update
+    // channel and refreshed whenever an update check reports a newer build.
+    private string _currentVersion = UpdateService.CurrentVersion;
+
     public MainViewModel(AppSettings settings)
     {
         _settings = settings;
@@ -398,10 +402,31 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public bool HasReleaseLink => !string.IsNullOrWhiteSpace(_releaseUrl);
 
-    public string CurrentVersionText => $"v{UpdateService.CurrentVersion}";
+    public string CurrentVersionText => $"v{_currentVersion}";
+
+    /// <summary>
+    /// Numeric version shown by the update channel and the Updates page.
+    /// The -BETA suffix is reserved for the header badge.
+    /// </summary>
+    public string BaseVersion => _currentVersion;
+
+    /// <summary>
+    /// Header badge text. Pulled from the same version data the update channel
+    /// uses, so a new build automatically shows its real version everywhere.
+    /// </summary>
+    public string VersionBadgeText => $"Version {_currentVersion}-BETA";
 
     public void ApplyUpdateResult(UpdateCheckResult result)
     {
+        if (!string.IsNullOrWhiteSpace(result.CurrentVersion) &&
+            !string.Equals(_currentVersion, result.CurrentVersion, StringComparison.Ordinal))
+        {
+            _currentVersion = result.CurrentVersion;
+            OnPropertyChanged(nameof(CurrentVersionText));
+            OnPropertyChanged(nameof(VersionBadgeText));
+            OnPropertyChanged(nameof(BaseVersion));
+        }
+
         UpdateStatusText = result.Summary;
         ReleaseUrl = result.ReleaseUrl;
     }

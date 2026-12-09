@@ -38,8 +38,26 @@ public sealed class UpdateService
     {
         get
         {
-            Version? version = Assembly.GetExecutingAssembly().GetName().Version;
-            return version is null ? "0.2.0" : version.ToString(3);
+            Assembly assembly = Assembly.GetExecutingAssembly();
+
+            // The informational version carries the prerelease suffix (0.2.1-beta);
+            // the assembly version is numeric only, so prefer the former.
+            string? informational = assembly
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+                .InformationalVersion;
+
+            if (!string.IsNullOrWhiteSpace(informational))
+            {
+                // Drop the prerelease suffix: the update channel compares plain numbers
+                // and the header badge adds -BETA itself.
+                int dash = informational.IndexOf('-');
+                int plus = informational.IndexOf('+');
+                int cut = dash >= 0 ? dash : plus;
+                return cut > 0 ? informational.Substring(0, cut).Trim() : informational.Trim();
+            }
+
+            Version? version = assembly.GetName().Version;
+            return version is null ? "0.2.1" : version.ToString(3);
         }
     }
 
