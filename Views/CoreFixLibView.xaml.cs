@@ -1,0 +1,451 @@
+using System;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media.Animation;
+using WhyCantIDelete.Models;
+using WhyCantIDelete.Models.CoreFix;
+using WhyCantIDelete.Services;
+using WhyCantIDelete.Services.CoreFix;
+using WhyCantIDelete.ViewModels;
+
+namespace WhyCantIDelete.Views;
+
+public partial class CoreFixLibView : UserControl
+{
+    private readonly DependencyAuditService _coreAudit = new();
+    private readonly CrashMonitorService _crashMonitor = new();
+
+    private Storyboard? _coreRadarOuter;
+    private Storyboard? _coreRadarInner;
+    private Storyboard? _coreRadarHalo;
+    private Storyboard? _coreEmblemIdle;
+
+    private DependencyAuditResult? _coreResult;
+    private bool _coreViewBusy;
+
+    public CoreFixLibView()
+    {
+        InitializeComponent();
+
+        _coreRadarOuter = (Storyboard)FindResource("CoreRadarOuter");
+        _coreRadarInner = (Storyboard)FindResource("CoreRadarInner");
+        _coreRadarHalo = (Storyboard)FindResource("CoreRadarHalo");
+        _coreEmblemIdle = (Storyboard)FindResource("CoreEmblemIdle");
+        StartCoreRadar();
+        _coreEmblemIdle.Begin(this, true);
+
+        CoreIdleHero.Visibility = Visibility.Visible;
+        CoreResultsScroll.Visibility = Visibility.Collapsed;
+    }
+
+    public CoreFixLibViewModel ViewModel { get; } = new();
+
+    /// <summary>Raised when this page needs the shell to surface a toast message.</summary>
+    public event Action<string, StatusKind>? ToastRequested;
+
+    /// <summary>
+    /// Public entry used by the shell for dropped paths, cross-tab inspection
+    /// requests and the command-line startup path.
+    /// </summary>
+    public async Task LoadAndAnalyzePath(string path) => await AuditCoreAsync(path);
+
+    private void StartCoreRadar()
+    {
+        _coreRadarOuter?.Begin(this, true);
+        _coreRadarInner?.Begin(this, true);
+        _coreRadarHalo?.Begin(this, true);
+    }
+
+    // ------------------------------------------------------------------ core actions
+
+    private async void CoreBrowseFile_Click(object sender, RoutedEventArgs e)
+    {
+        Window? owner = Window.GetWindow(this);
+
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Select an executable to diagnose",
+            Filter = "Windows executable (*.exe)|*.exe|All files (*.*)|*.*",
+            CheckFileExists = true
+        };
+
+        bool? accepted = owner is null ? dialog.ShowDialog() : dialog.ShowDialog(owner);
+
+        if (accepted == true)
+        {
+            await AuditCoreAsync(dialog.FileName);
+        }
+    }
+
+    private async void CoreBrowseFolder_Click(object sender, RoutedEventArgs e)
+    {
+        using var dialog = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = "Select a game or application folder",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = false
+        };
+
+        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+        {
+            await AuditCoreAsync(dialog.SelectedPath);
+        }
+    }
+
+    private async void CoreExecutableSelector_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (CoreExecutableSelector.SelectedItem is ExecutableCandidate candidate &&
+            _coreResult is not null &&
+            !string.Equals(candidate.FullPath, _coreResult.TargetExecutable, StringComparison.OrdinalIgnoreCase))
+        {
+            await AuditCoreAsync(_coreResult.InputPath, candidate.FullPath);
+        }
+    }
+
+    private async Task AuditCoreAsync(string path, string? explicitExe = null)
+    {
+        if (DataContext is not MainViewModel viewModel)
+        {
+            return;
+        }
+
+        if (!PathExists(path))
+        {
+            ToastRequested?.Invoke("The selected path does not exist.", StatusKind.Error);
+            return;
+        }
+
+        await TransitionToCoreResultsAsync();
+        CoreStatusText.Text = "Parsing PE headers and walking imports...";
+        CoreArchText.Text = "Scanning...";
+        CoreTargetPath.Text = path;
+        CoreFindings.ItemsSource = null;
+        CoreRuntimeList.ItemsSource = null;
+
+        ViewModel.IsBusy = true;
+        ViewModel.TargetPath = path;
+
+        try
+        {
+            DependencyAuditResult result = await Task.Run(() => _coreAudit.Audit(path, explicitExe));
+            _coreResult = result;
+
+            viewModel.CoreExecutableCandidates.Clear();
+            foreach (ExecutableCandidate candidate in result.ExecutableCandidates)
+            {
+                viewModel.CoreExecutableCandidates.Add(candidate);
+            }
+
+            CoreExecutableSelector.Visibility = result.ExecutableCandidates.Count > 1
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            CoreExecutableSelector.SelectedItem = result.ExecutableCandidates.FirstOrDefault(c =>
+                string.Equals(c.FullPath, result.TargetExecutable, StringComparison.OrdinalIgnoreCase));
+
+            if (!result.Success || result.TargetImage is null)
+            {
+                CoreArchText.Text = "Invalid target";
+                CoreStatusText.Text = result.Error ?? "The PE audit failed.";
+                return;
+            }
+
+            CoreTargetPath.Text = result.TargetExecutable;
+            CoreArchText.Text = result.TargetImage.ArchitectureText + "  ·  " + result.TargetImage.SubsystemText;
+            CoreStatusText.Text = result.ProblemCount == 0
+                ? $"{result.ImportCount} imported modules resolved · no missing or mismatched runtime DLLs"
+                : $"{result.ProblemCount} issue(s): {result.MissingCount} missing · {result.MismatchCount} architecture mismatch · {result.CorruptCount} corrupt";
+
+            CoreFindings.ItemsSource = result.Findings
+                .Where(f => f.HasProblem || f.Status is DependencyStatus.OkLocal)
+                .Take(40)
+                .ToList();
+            CoreRuntimeList.ItemsSource = result.InstalledRuntimes;
+            CoreLaunchCard.Visibility = Visibility.Collapsed;
+        }
+        catch (Exception ex)
+        {
+            CoreArchText.Text = "Audit failed";
+            CoreStatusText.Text = ex.Message;
+            ToastRequested?.Invoke("CoreFixLib audit failed: " + ex.Message, StatusKind.Error);
+        }
+        finally
+        {
+            ViewModel.IsBusy = false;
+        }
+    }
+
+    private async void CoreReset_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel viewModel)
+        {
+            return;
+        }
+
+        _coreResult = null;
+        viewModel.CoreExecutableCandidates.Clear();
+        CoreExecutableSelector.ItemsSource = viewModel.CoreExecutableCandidates;
+        CoreExecutableSelector.Visibility = Visibility.Collapsed;
+        CoreFindings.ItemsSource = null;
+        CoreRuntimeList.ItemsSource = null;
+        CoreLaunchCard.Visibility = Visibility.Collapsed;
+        await TransitionToCoreIdleAsync();
+    }
+
+    // ------------------------------------------------------------------ core view transitions
+
+    /// <summary>
+    /// Melts the idle hero away (rise + shrink + fade) and lets the results
+    /// view float up into place. A rescan while results are already shown
+    /// performs a soft opacity dip instead.
+    /// </summary>
+    private async Task TransitionToCoreResultsAsync()
+    {
+        if (_coreViewBusy)
+        {
+            // Another transition is mid-flight; snap to the final state.
+            ResetCoreHeroTransforms();
+            CoreIdleHero.Visibility = Visibility.Collapsed;
+            ResetCoreResultsTransforms();
+            CoreResultsScroll.Visibility = Visibility.Visible;
+            return;
+        }
+
+        _coreViewBusy = true;
+        try
+        {
+            if (CoreIdleHero.Visibility != Visibility.Visible)
+            {
+                // Already in results view: signal the rescan with a gentle dip.
+                var dip = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(300) };
+                dip.KeyFrames.Add(new EasingDoubleKeyFrame(0.55, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(130)))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                });
+                dip.KeyFrames.Add(new EasingDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(300)))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                });
+                CoreResultsScroll.BeginAnimation(UIElement.OpacityProperty, dip, HandoffBehavior.SnapshotAndReplace);
+                return;
+            }
+
+            var heroGone = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var heroFade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(240))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
+                FillBehavior = FillBehavior.HoldEnd
+            };
+            heroFade.Completed += (_, _) => heroGone.TrySetResult(null);
+
+            var heroRise = new DoubleAnimation(0, -30, TimeSpan.FromMilliseconds(240))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
+                FillBehavior = FillBehavior.HoldEnd
+            };
+
+            var heroShrink = new DoubleAnimation(1, 0.96, TimeSpan.FromMilliseconds(240))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
+                FillBehavior = FillBehavior.HoldEnd
+            };
+
+            CoreIdleHero.BeginAnimation(UIElement.OpacityProperty, heroFade, HandoffBehavior.SnapshotAndReplace);
+            CoreIdleHeroSlide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, heroRise, HandoffBehavior.SnapshotAndReplace);
+            CoreIdleHeroScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, heroShrink, HandoffBehavior.SnapshotAndReplace);
+            CoreIdleHeroScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, heroShrink, HandoffBehavior.SnapshotAndReplace);
+
+            await heroGone.Task;
+
+            CoreIdleHero.Visibility = Visibility.Collapsed;
+            ResetCoreHeroTransforms();
+
+            CoreResultsScroll.Visibility = Visibility.Visible;
+            CoreResultsScroll.Opacity = 0;
+            CoreResultsSlide.Y = 22;
+
+            var resultsFade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(320))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.HoldEnd
+            };
+            resultsFade.Completed += (_, _) =>
+            {
+                CoreResultsScroll.BeginAnimation(UIElement.OpacityProperty, null);
+                CoreResultsScroll.Opacity = 1;
+            };
+
+            var resultsRise = new DoubleAnimation(22, 0, TimeSpan.FromMilliseconds(380))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.HoldEnd
+            };
+            resultsRise.Completed += (_, _) =>
+            {
+                CoreResultsSlide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, null);
+                CoreResultsSlide.Y = 0;
+            };
+
+            CoreResultsScroll.BeginAnimation(UIElement.OpacityProperty, resultsFade, HandoffBehavior.SnapshotAndReplace);
+            CoreResultsSlide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, resultsRise, HandoffBehavior.SnapshotAndReplace);
+        }
+        finally
+        {
+            _coreViewBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// Reverse of <see cref="TransitionToCoreResultsAsync"/>: the results view
+    /// sinks away and the idle hero floats back down.
+    /// </summary>
+    private async Task TransitionToCoreIdleAsync()
+    {
+        if (_coreViewBusy)
+        {
+            CoreResultsScroll.Visibility = Visibility.Collapsed;
+            ResetCoreResultsTransforms();
+            ResetCoreHeroTransforms();
+            CoreIdleHero.Visibility = Visibility.Visible;
+            return;
+        }
+
+        _coreViewBusy = true;
+        try
+        {
+            if (CoreResultsScroll.Visibility == Visibility.Visible)
+            {
+                var resultsGone = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                var fade = new DoubleAnimation(CoreResultsScroll.Opacity, 0, TimeSpan.FromMilliseconds(200))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
+                    FillBehavior = FillBehavior.HoldEnd
+                };
+                fade.Completed += (_, _) => resultsGone.TrySetResult(null);
+
+                var sink = new DoubleAnimation(CoreResultsSlide.Y, 16, TimeSpan.FromMilliseconds(200))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
+                    FillBehavior = FillBehavior.HoldEnd
+                };
+
+                CoreResultsScroll.BeginAnimation(UIElement.OpacityProperty, fade, HandoffBehavior.SnapshotAndReplace);
+                CoreResultsSlide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, sink, HandoffBehavior.SnapshotAndReplace);
+
+                await resultsGone.Task;
+
+                CoreResultsScroll.Visibility = Visibility.Collapsed;
+                ResetCoreResultsTransforms();
+            }
+
+            CoreIdleHero.Visibility = Visibility.Visible;
+            ResetCoreHeroTransforms();
+
+            var heroFade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(300))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.HoldEnd
+            };
+
+            var heroDrop = new DoubleAnimation(-22, 0, TimeSpan.FromMilliseconds(380))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.HoldEnd
+            };
+
+            var heroGrow = new DoubleAnimation(0.985, 1, TimeSpan.FromMilliseconds(380))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.HoldEnd
+            };
+            heroGrow.Completed += (_, _) => ResetCoreHeroTransforms();
+
+            CoreIdleHero.BeginAnimation(UIElement.OpacityProperty, heroFade, HandoffBehavior.SnapshotAndReplace);
+            CoreIdleHeroSlide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, heroDrop, HandoffBehavior.SnapshotAndReplace);
+            CoreIdleHeroScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, heroGrow, HandoffBehavior.SnapshotAndReplace);
+            CoreIdleHeroScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, heroGrow, HandoffBehavior.SnapshotAndReplace);
+        }
+        finally
+        {
+            _coreViewBusy = false;
+        }
+    }
+
+    private void ResetCoreHeroTransforms()
+    {
+        CoreIdleHero.BeginAnimation(UIElement.OpacityProperty, null);
+        CoreIdleHero.Opacity = 1;
+        CoreIdleHeroSlide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, null);
+        CoreIdleHeroSlide.Y = 0;
+        CoreIdleHeroScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, null);
+        CoreIdleHeroScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, null);
+        CoreIdleHeroScale.ScaleX = 1;
+        CoreIdleHeroScale.ScaleY = 1;
+    }
+
+    private void ResetCoreResultsTransforms()
+    {
+        CoreResultsScroll.BeginAnimation(UIElement.OpacityProperty, null);
+        CoreResultsScroll.Opacity = 1;
+        CoreResultsSlide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, null);
+        CoreResultsSlide.Y = 0;
+    }
+
+    private async void CoreLaunch_Click(object sender, RoutedEventArgs e)
+    {
+        if (_coreResult is null || string.IsNullOrWhiteSpace(_coreResult.TargetExecutable))
+        {
+            ToastRequested?.Invoke("Select an executable first.", StatusKind.Warning);
+            return;
+        }
+
+        CoreLaunchHeadline.Text = "Launching...";
+        CoreLaunchDetail.Text = "Monitoring startup and loaded modules.";
+        CoreLaunchCard.Visibility = Visibility.Visible;
+
+        try
+        {
+            LaunchMonitorResult result = await _crashMonitor.LaunchAsync(_coreResult.TargetExecutable);
+            CoreLaunchHeadline.Text = result.Headline + "  ·  " + result.ExitCodeText;
+            CoreLaunchDetail.Text = result.Diagnosis + " " + result.Suggestion;
+            ToastRequested?.Invoke(result.Headline, result.Severity == "Success" ? StatusKind.Success : StatusKind.Warning);
+        }
+        catch (Exception ex)
+        {
+            CoreLaunchHeadline.Text = "Launch failed";
+            CoreLaunchDetail.Text = ex.Message;
+        }
+    }
+
+    private void CoreQuarantine_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: DependencyFinding finding } && !string.IsNullOrWhiteSpace(finding.ResolvedPath))
+        {
+            OperationOutcome outcome = DependencyAuditService.QuarantineBadDll(finding.ResolvedPath);
+            ToastRequested?.Invoke(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
+            DependencyAuditResult? result = _coreResult;
+            if (outcome.Success && result is not null)
+            {
+                _ = AuditCoreAsync(result.InputPath, result.TargetExecutable);
+            }
+        }
+    }
+
+    private static bool PathExists(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        try
+        {
+            return File.Exists(path) || Directory.Exists(path);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+}
