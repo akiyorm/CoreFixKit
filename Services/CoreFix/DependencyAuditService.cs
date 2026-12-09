@@ -328,6 +328,20 @@ public sealed class DependencyAuditService
             // explain the owning package without falsely calling an installed
             // system DLL missing.
             finding.Runtime ??= RuntimeKnowledgeBase.Resolve(finding.DllName, targetArch);
+
+            // A missing DLL that still has a timestamped .bak in <AppDir>\.corefix_quarantine
+            // can be restored in one click instead of reinstalling the whole runtime.
+            if (finding.Status == DependencyStatus.Missing && !string.IsNullOrWhiteSpace(appDir))
+            {
+                string candidate = Path.Combine(appDir, finding.DllName);
+
+                if (HasQuarantinedBackup(candidate))
+                {
+                    finding.CanRestoreQuarantine = true;
+                    finding.QuarantineRestorePath = candidate;
+                }
+            }
+
             result.Findings.Add(finding);
         }
 
@@ -485,6 +499,105 @@ public sealed class DependencyAuditService
                n.StartsWith("crashreport") ||
                n.StartsWith("vcredist") ||
                n.StartsWith("dxsetup");
+    }
+
+    /// <summary>Quarantine folder that belongs to one DLL directory.</summary>
+    public static string QuarantineDirectoryFor(string dllDirectory)
+        => Path.Combine(dllDirectory, ".corefix_quarantine");
+
+    /// <summary>
+    /// True when &lt;Dir&gt;\.corefix_quarantine contains at least one timestamped backup
+    /// for this DLL, i.e. the file can be restored without reinstalling anything.
+    /// </summary>
+    public static bool HasQuarantinedBackup(string originalDllPath)
+        => FindLatestQuarantineBackup(originalDllPath) is not null;
+
+    /// <summary>
+    /// Restores the most recent &lt;DllName&gt;.&lt;timestamp&gt;.bak from the quarantine folder back to
+    /// its original path. Refuses to overwrite an existing file so a newer, healthy DLL is
+    /// never destroyed.
+    /// </summary>
+    public static OperationOutcome RestoreQuarantinedDll(string originalDllPath)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(originalDllPath))
+            {
+                return OperationOutcome.Fail("No original DLL path was supplied.");
+            }
+
+            string? directory = Path.GetDirectoryName(originalDllPath);
+            string fileName = Path.GetFileName(originalDllPath);
+
+            if (string.IsNullOrWhiteSpace(directory) || string.IsNullOrWhiteSpace(fileName))
+            {
+                return OperationOutcome.Fail("Invalid DLL path: " + originalDllPath);
+            }
+
+            if (File.Exists(originalDllPath))
+            {
+                return OperationOutcome.Fail("Target file already exists; remove or quarantine it first.");
+            }
+
+            string? backupPath = FindLatestQuarantineBackup(originalDllPath);
+
+            if (backupPath is null)
+            {
+                return OperationOutcome.Fail(
+                    "No quarantined backup was found for " + fileName + " in .corefix_quarantine.");
+            }
+
+            File.Move(backupPath, originalDllPath);
+
+            return OperationOutcome.Ok(
+                "Restored " + fileName + " from .corefix_quarantine.",
+                affectedCount: 1);
+        }
+        catch (Exception ex)
+        {
+            return OperationOutcome.Fail("Restore failed: " + ex.Message);
+        }
+    }
+
+    private static string? FindLatestQuarantineBackup(string originalDllPath)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(originalDllPath))
+            {
+                return null;
+            }
+
+            string? directory = Path.GetDirectoryName(originalDllPath);
+            string fileName = Path.GetFileName(originalDllPath);
+
+            if (string.IsNullOrWhiteSpace(directory) || string.IsNullOrWhiteSpace(fileName))
+            {
+                return null;
+            }
+
+            string quarantineDirectory = QuarantineDirectoryFor(directory);
+
+            if (!Directory.Exists(quarantineDirectory))
+            {
+                return null;
+            }
+
+            // QuarantineBadDll writes "<fileName>.<yyyyMMdd_HHmmss>.bak", so the lexicographically
+            // greatest name is also the most recent backup.
+            return Directory
+                .EnumerateFiles(quarantineDirectory, fileName + ".*.bak", SearchOption.TopDirectoryOnly)
+                .OrderByDescending(path => path, StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault();
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

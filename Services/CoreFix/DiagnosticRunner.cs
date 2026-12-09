@@ -29,80 +29,7 @@ public static class DiagnosticRunner
             var service = new DependencyAuditService();
             DependencyAuditResult result = service.Audit(inputPath, explicitExe);
 
-            var payload = new
-            {
-                success = result.Success,
-                error = result.Error,
-                inputPath = result.InputPath,
-                inputIsDirectory = result.InputIsDirectory,
-                targetExecutable = result.TargetExecutable,
-                target = result.TargetImage is null ? null : new
-                {
-                    filePath = result.TargetImage.FilePath,
-                    valid = result.TargetImage.IsValid,
-                    error = result.TargetImage.Error,
-                    machine = result.TargetImage.MachineText,
-                    architecture = result.TargetImage.ArchitectureText,
-                    optionalMagic = "0x" + result.TargetImage.OptionalMagic.ToString("X4"),
-                    imageBase = "0x" + result.TargetImage.ImageBase.ToString("X"),
-                    subsystem = result.TargetImage.SubsystemText,
-                    fileSize = result.TargetImage.FileSize,
-                    managed = result.TargetImage.IsManaged,
-                    importCount = result.TargetImage.Imports.Count,
-                    importModules = result.TargetImage.ImportModules.ToArray()
-                },
-                executableCandidates = result.ExecutableCandidates.Select(c => new
-                {
-                    path = c.FullPath,
-                    fileName = c.FileName,
-                    sizeBytes = c.SizeBytes
-                }).ToArray(),
-                summary = new
-                {
-                    importCount = result.ImportCount,
-                    localDependencyCount = result.LocalDependencyCount,
-                    apiSetCount = result.ApiSetCount,
-                    missingCount = result.MissingCount,
-                    architectureMismatchCount = result.MismatchCount,
-                    corruptedImageCount = result.CorruptCount,
-                    problemCount = result.ProblemCount,
-                    durationMs = (long)result.Duration.TotalMilliseconds
-                },
-                dependencies = result.Findings.Select(f => new
-                {
-                    dllName = f.DllName,
-                    status = f.Status.ToString(),
-                    statusText = f.StatusText,
-                    statusTitle = f.StatusTitle,
-                    expectedArchitecture = f.ExpectedArchitecture.ToString(),
-                    foundArchitecture = f.FoundArchitecture.ToString(),
-                    resolvedPath = f.ResolvedPath,
-                    isLocalFile = f.IsLocalFile,
-                    detail = f.DetailText,
-                    guidance = f.Guidance,
-                    remediation = f.RemediationText,
-                    requiredBy = f.RequiredBy.OrderBy(x => x).ToArray(),
-                    runtime = f.Runtime is null ? null : new
-                    {
-                        id = f.Runtime.Id,
-                        family = f.Runtime.FamilyName,
-                        wingetId = f.Runtime.WingetId(f.ExpectedArchitecture),
-                        wingetCommand = BuildWingetCommand(f.Runtime.WingetId(f.ExpectedArchitecture)),
-                        officialDownload = f.Runtime.DownloadUrl(f.ExpectedArchitecture),
-                        guidance = f.Runtime.Guidance,
-                        antivirusAdvisory = f.Runtime.IsQuarantineAdvisory
-                    }
-                }).ToArray(),
-                installedRuntimes = result.InstalledRuntimes.Select(r => new
-                {
-                    name = r.Name,
-                    architecture = r.ArchitectureText,
-                    installed = r.Installed,
-                    detail = r.Detail
-                }).ToArray()
-            };
-
-            Write(payload);
+            Write(BuildDiagnosePePayload(result));
             return result.Success ? 0 : 1;
         }
         catch (Exception ex)
@@ -116,6 +43,95 @@ public static class DiagnosticRunner
             return 1;
         }
     }
+
+    /// <summary>
+    /// Complete --diagnose-pe payload serialized exactly as the CLI emits it. Purely additive
+    /// over the original schema: no existing key is renamed or removed.
+    /// </summary>
+    internal static string BuildDiagnosePeJson(DependencyAuditResult result)
+        => JsonSerializer.Serialize(BuildDiagnosePePayload(result), Options);
+
+    private static object BuildDiagnosePePayload(DependencyAuditResult result) => new
+    {
+        success = result.Success,
+        error = result.Error,
+        inputPath = result.InputPath,
+        inputIsDirectory = result.InputIsDirectory,
+        targetExecutable = result.TargetExecutable,
+        target = result.TargetImage is null ? null : new
+        {
+            filePath = result.TargetImage.FilePath,
+            valid = result.TargetImage.IsValid,
+            error = result.TargetImage.Error,
+            machine = result.TargetImage.MachineText,
+            architecture = result.TargetImage.ArchitectureText,
+            optionalMagic = "0x" + result.TargetImage.OptionalMagic.ToString("X4"),
+            imageBase = "0x" + result.TargetImage.ImageBase.ToString("X"),
+            subsystem = result.TargetImage.SubsystemText,
+            fileSize = result.TargetImage.FileSize,
+            managed = result.TargetImage.IsManaged,
+            importCount = result.TargetImage.Imports.Count,
+            importModules = result.TargetImage.ImportModules.ToArray(),
+            delayLoadModules = result.TargetImage.DelayLoadModules.ToArray(),
+            delayLoadCount = result.TargetImage.DelayLoadModules.Count
+        },
+        executableCandidates = result.ExecutableCandidates.Select(c => new
+        {
+            path = c.FullPath,
+            fileName = c.FileName,
+            sizeBytes = c.SizeBytes
+        }).ToArray(),
+        summary = new
+        {
+            importCount = result.ImportCount,
+            localDependencyCount = result.LocalDependencyCount,
+            apiSetCount = result.ApiSetCount,
+            missingCount = result.MissingCount,
+            architectureMismatchCount = result.MismatchCount,
+            corruptedImageCount = result.CorruptCount,
+            problemCount = result.ProblemCount,
+            delayLoadCount = result.DelayLoadCount,
+            delayLoadProblemCount = result.DelayLoadProblemCount,
+            durationMs = (long)result.Duration.TotalMilliseconds
+        },
+        dependencies = result.Findings.Select(f => new
+        {
+            dllName = f.DllName,
+            status = f.Status.ToString(),
+            statusText = f.StatusText,
+            statusTitle = f.StatusTitle,
+            expectedArchitecture = f.ExpectedArchitecture.ToString(),
+            foundArchitecture = f.FoundArchitecture.ToString(),
+            resolvedPath = f.ResolvedPath,
+            isLocalFile = f.IsLocalFile,
+            isDelayLoad = f.IsDelayLoad,
+            detail = f.DetailText,
+            guidance = f.Guidance,
+            remediation = f.RemediationText,
+            requiredBy = f.RequiredBy.OrderBy(x => x).ToArray(),
+            runtime = f.Runtime is null ? null : new
+            {
+                id = f.Runtime.Id,
+                family = f.Runtime.FamilyName,
+                wingetId = f.Runtime.WingetId(f.ExpectedArchitecture),
+                wingetCommand = BuildWingetCommand(f.Runtime.WingetId(f.ExpectedArchitecture)),
+                officialDownload = f.Runtime.DownloadUrl(f.ExpectedArchitecture),
+                directDownload = f.Runtime.DirectDownloadUrl(f.ExpectedArchitecture),
+                silentInstallArgs = f.Runtime.SilentInstallArgs,
+                silentInstallSupported = f.Runtime.SupportsSilentInstall,
+                officialPage = f.Runtime.InfoOrManualUrl,
+                guidance = f.Runtime.Guidance,
+                antivirusAdvisory = f.Runtime.IsQuarantineAdvisory
+            }
+        }).ToArray(),
+        installedRuntimes = result.InstalledRuntimes.Select(r => new
+        {
+            name = r.Name,
+            architecture = r.ArchitectureText,
+            installed = r.Installed,
+            detail = r.Detail
+        }).ToArray()
+    };
 
     public static int RunCrashMonitor(string executablePath)
     {

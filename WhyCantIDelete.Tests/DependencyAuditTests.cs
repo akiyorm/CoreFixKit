@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using WhyCantIDelete.Models;
 using WhyCantIDelete.Models.CoreFix;
 using WhyCantIDelete.Services.CoreFix;
 using Xunit;
@@ -231,8 +232,157 @@ public sealed class DependencyAuditTests
             });
     }
 
+    // ---------------------------------------------------------------- quarantine restore
+
+    [Fact]
+    public void QuarantinedDllCanBeRestoredFromItsBackup()
+    {
+        using var folder = new TempFolder();
+        string dllPath = Path.Combine(folder.Path, "broken_runtime.dll");
+        byte[] original = BuildFakeDllBytes();
+        File.WriteAllBytes(dllPath, original);
+
+        OperationOutcome quarantined = DependencyAuditService.QuarantineBadDll(dllPath);
+
+        Assert.True(quarantined.Success, quarantined.Message);
+        Assert.False(File.Exists(dllPath));
+        Assert.True(DependencyAuditService.HasQuarantinedBackup(dllPath));
+
+        OperationOutcome restored = DependencyAuditService.RestoreQuarantinedDll(dllPath);
+
+        Assert.True(restored.Success, restored.Message);
+        Assert.Equal(original, File.ReadAllBytes(dllPath));
+        Assert.False(DependencyAuditService.HasQuarantinedBackup(dllPath));
+    }
+
+    [Fact]
+    public void RestoreRefusesToOverwriteAnExistingFile()
+    {
+        using var folder = new TempFolder();
+        string dllPath = Path.Combine(folder.Path, "dup.dll");
+        File.WriteAllBytes(dllPath, BuildFakeDllBytes());
+
+        Assert.True(DependencyAuditService.QuarantineBadDll(dllPath).Success);
+
+        // A fresh, healthy DLL appeared in the meantime — restoring must never destroy it.
+        byte[] replacement = BuildFakeDllBytes();
+        File.WriteAllBytes(dllPath, replacement);
+
+        OperationOutcome restored = DependencyAuditService.RestoreQuarantinedDll(dllPath);
+
+        Assert.False(restored.Success);
+        Assert.Contains("already exists", restored.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(replacement, File.ReadAllBytes(dllPath));
+    }
+
+    [Fact]
+    public void RestoreFailsCleanlyWhenNoBackupExists()
+    {
+        using var folder = new TempFolder();
+        string dllPath = Path.Combine(folder.Path, "never_quarantined.dll");
+
+        Assert.False(DependencyAuditService.HasQuarantinedBackup(dllPath));
+
+        OperationOutcome restored = DependencyAuditService.RestoreQuarantinedDll(dllPath);
+
+        Assert.False(restored.Success);
+        Assert.Contains("No quarantined backup", restored.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void RestorePicksTheMostRecentBackup()
+    {
+        using var folder = new TempFolder();
+        string dllPath = Path.Combine(folder.Path, "older.dll");
+        string quarantine = DependencyAuditService.QuarantineDirectoryFor(folder.Path);
+        Directory.CreateDirectory(quarantine);
+
+        string older = Path.Combine(quarantine, "older.dll.20250101_010101.bak");
+        string newer = Path.Combine(quarantine, "older.dll.20260101_010101.bak");
+        File.WriteAllText(older, "old-backup");
+        File.WriteAllText(newer, "new-backup");
+
+        Assert.True(DependencyAuditService.HasQuarantinedBackup(dllPath));
+
+        OperationOutcome restored = DependencyAuditService.RestoreQuarantinedDll(dllPath);
+
+        Assert.True(restored.Success, restored.Message);
+        Assert.Equal("new-backup", File.ReadAllText(dllPath));
+        Assert.True(File.Exists(older), "the superseded backup must be left untouched");
+    }
+
+    [Fact]
+    public void AuditMarksMissingDllAsRestorableWhenABackupExists()
+    {
+        using var folder = new TempFolder();
+        string exePath = WriteSyntheticDelayLoadPe(folder.Path);
+        string missingDll = Path.Combine(folder.Path, "missing_delay_plugin_xyz.dll");
+        string quarantine = DependencyAuditService.QuarantineDirectoryFor(folder.Path);
+
+        Directory.CreateDirectory(quarantine);
+        File.WriteAllBytes(
+            Path.Combine(quarantine, "missing_delay_plugin_xyz.dll.20260101_010101.bak"),
+            BuildFakeDllBytes());
+
+        DependencyAuditResult result = Audit(exePath);
+
+        Assert.True(result.Success);
+
+        DependencyFinding finding = Assert.Single(
+            result.Findings,
+            candidate => string.Equals(
+                candidate.DllName,
+                "missing_delay_plugin_xyz.dll",
+                StringComparison.OrdinalIgnoreCase));
+
+        Assert.Equal(DependencyStatus.Missing, finding.Status);
+        Assert.True(finding.CanRestoreQuarantine);
+        Assert.True(
+            string.Equals(missingDll, finding.QuarantineRestorePath, StringComparison.OrdinalIgnoreCase),
+            "expected " + missingDll + " but was " + finding.QuarantineRestorePath);
+        Assert.False(finding.CanInstallRuntime);
+    }
+
     private static DependencyAuditResult Audit(string target)
         => new DependencyAuditService().Audit(target);
+
+    private static byte[] BuildFakeDllBytes()
+    {
+        byte[] bytes = new byte[512];
+        bytes[0] = (byte)'M';
+        bytes[1] = (byte)'Z';
+        return bytes;
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private sealed class TempFolder : IDisposable
+    {
+        public TempFolder()
+        {
+            Path = System.IO.Path.Combine(
+                System.IO.Path.GetTempPath(),
+                "corefixkit-tests-" + Guid.NewGuid().ToString("N"));
+
+            Directory.CreateDirectory(Path);
+        }
+
+        public string Path { get; }
+
+        public void Dispose() => TryDeleteDirectory(Path);
+    }
 
     /// <summary>
     /// Builds a minimal but structurally valid PE32+ (x64) image that eagerly imports
@@ -240,7 +390,7 @@ public sealed class DependencyAuditTests
     /// Layout: DOS stub @0x00, PE header @0x80, optional header @0x98 (240 bytes),
     /// one .rdata section (RVA 0x1000, raw 0x200, 0x400 bytes).
     /// </summary>
-    private static string WriteSyntheticDelayLoadPe()
+    private static string WriteSyntheticDelayLoadPe(string? directory = null)
     {
         const int peOffset = 0x80;
         const int optionalSize = 240;
@@ -317,7 +467,7 @@ public sealed class DependencyAuditTests
         WriteAscii(rawDataOffset + 0x140, "missing_delay_plugin_xyz.dll");
 
         string path = Path.Combine(
-            Path.GetTempPath(),
+            directory ?? Path.GetTempPath(),
             "corefixkit-delayload-" + Guid.NewGuid().ToString("N") + ".exe");
 
         File.WriteAllBytes(path, image);

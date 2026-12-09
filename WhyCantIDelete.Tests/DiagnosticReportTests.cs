@@ -164,6 +164,85 @@ public sealed class DiagnosticReportTests
     }
 
     [Fact]
+    public void DiagnosePeJsonPublishesDelayLoadFieldsAdditively()
+    {
+        var image = new PeImageInfo
+        {
+            FilePath = @"C:\Apps\sample.exe",
+            IsValid = true,
+            Machine = 0x8664,
+            Architecture = PeArchitecture.X64,
+            OptionalMagic = 0x020B,
+            Subsystem = 3,
+            FileSize = 4096
+        };
+
+        image.ImportModules.Add("kernel32.dll");
+        image.DelayLoadModules.Add("dbghelp.dll");
+        image.DelayLoadModules.Add("urlmon.dll");
+
+        var audit = new DependencyAuditResult
+        {
+            Success = true,
+            InputPath = @"C:\Apps\sample.exe",
+            TargetExecutable = @"C:\Apps\sample.exe",
+            TargetImage = image,
+            ImportCount = 3,
+            ApiSetCount = 1,
+            DelayLoadCount = 2,
+            Duration = TimeSpan.FromMilliseconds(10)
+        };
+
+        audit.Findings.Add(new DependencyFinding
+        {
+            DllName = "dbghelp.dll",
+            Status = DependencyStatus.OkSystem,
+            ExpectedArchitecture = PeArchitecture.X64,
+            ResolvedPath = @"C:\Windows\System32\dbghelp.dll",
+            IsDelayLoad = true
+        });
+
+        audit.Findings.Add(new DependencyFinding
+        {
+            DllName = "kernel32.dll",
+            Status = DependencyStatus.OkSystem,
+            ExpectedArchitecture = PeArchitecture.X64,
+            ResolvedPath = @"C:\Windows\System32\kernel32.dll"
+        });
+
+        string json = DiagnosticRunner.BuildDiagnosePeJson(audit);
+
+        using JsonDocument document = JsonDocument.Parse(json);
+        JsonElement root = document.RootElement;
+
+        // Pre-existing contract keys are untouched.
+        Assert.True(root.GetProperty("success").GetBoolean());
+        Assert.Equal(@"C:\Apps\sample.exe", root.GetProperty("targetExecutable").GetString());
+        Assert.Equal(3, root.GetProperty("summary").GetProperty("importCount").GetInt32());
+        Assert.Equal(1, root.GetProperty("target").GetProperty("importModules").GetArrayLength());
+
+        // Additive delay-load keys sit next to the eager import list.
+        JsonElement target = root.GetProperty("target");
+        Assert.Equal(2, target.GetProperty("delayLoadCount").GetInt32());
+
+        JsonElement delayModules = target.GetProperty("delayLoadModules");
+        Assert.Equal(2, delayModules.GetArrayLength());
+        Assert.Equal("dbghelp.dll", delayModules[0].GetString());
+        Assert.Equal("urlmon.dll", delayModules[1].GetString());
+
+        JsonElement summary = root.GetProperty("summary");
+        Assert.Equal(2, summary.GetProperty("delayLoadCount").GetInt32());
+        Assert.Equal(0, summary.GetProperty("delayLoadProblemCount").GetInt32());
+
+        JsonElement dependencies = root.GetProperty("dependencies");
+        Assert.Equal(2, dependencies.GetArrayLength());
+        Assert.True(dependencies[0].GetProperty("isDelayLoad").GetBoolean());
+        Assert.False(dependencies[1].GetProperty("isDelayLoad").GetBoolean());
+
+        AssertForbiddenKeysAbsent(root);
+    }
+
+    [Fact]
     public void SuggestedFileNameSanitizesInvalidPathCharacters()
     {
         string name = DiagnosticReportService.BuildSuggestedFileName(

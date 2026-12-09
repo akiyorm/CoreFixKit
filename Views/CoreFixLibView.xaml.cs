@@ -1,8 +1,11 @@
 using System;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Animation;
+using WhyCantIDelete.Interop;
 using WhyCantIDelete.Models;
 using WhyCantIDelete.Models.CoreFix;
 using WhyCantIDelete.Services;
@@ -497,6 +500,161 @@ public partial class CoreFixLibView : UserControl
             {
                 _ = AuditCoreAsync(result.InputPath, result.TargetExecutable);
             }
+        }
+    }
+
+    // ------------------------------------------------------------------ runtime install & quarantine restore
+
+    private async void CoreInstallRuntime_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: DependencyFinding finding } || finding.Runtime is null)
+        {
+            return;
+        }
+
+        // Standard User: never attempt a silent install. Offer a UAC relaunch instead so the
+        // elevation prompt comes from Windows itself and the inspected target is preserved.
+        if (!ProcessInspector.IsAdministrator)
+        {
+            RequestElevation(finding.Runtime.DisplayName(finding.ExpectedArchitecture));
+            return;
+        }
+
+        RuntimePackageSpec spec = finding.Runtime.CreateSpec(finding.ExpectedArchitecture);
+
+        finding.IsInstalling = true;
+        finding.IsInstallProgressIndeterminate = true;
+        finding.InstallProgressValue = 0;
+        finding.InstallStatusText = "Preparing " + spec.DisplayName + "...";
+
+        // Every update below is produced from real bytes received and real process state.
+        var progress = new Progress<RuntimeInstallProgress>(update =>
+        {
+            finding.InstallStatusText = update.StatusText;
+            finding.IsInstallProgressIndeterminate = update.Percentage is null;
+
+            if (update.Percentage is double percentage)
+            {
+                finding.InstallProgressValue = percentage;
+            }
+        });
+
+        try
+        {
+            var installer = new RuntimeInstallerService();
+            OperationOutcome outcome = await installer.DownloadAndInstallAsync(
+                spec,
+                isAdministrator: true,
+                progress);
+
+            finding.InstallStatusText = outcome.Message;
+            ToastRequested?.Invoke(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
+
+            DependencyAuditResult? result = _coreResult;
+            if (outcome.Success && result is not null)
+            {
+                await AuditCoreAsync(result.InputPath, result.TargetExecutable);
+            }
+        }
+        catch (Exception ex)
+        {
+            finding.InstallStatusText = ex.Message;
+            ToastRequested?.Invoke("Runtime installation failed: " + ex.Message, StatusKind.Error);
+        }
+        finally
+        {
+            finding.IsInstalling = false;
+        }
+    }
+
+    private void RequestElevation(string componentName)
+    {
+        Window? owner = Window.GetWindow(this);
+
+        const string caption = "CoreFixKit — Administrator required";
+        string message =
+            componentName + " has to be installed by an elevated process.\n\n" +
+            "CoreFixKit will restart with Administrator rights and keep the current target binary. Continue?";
+
+        MessageBoxResult answer = owner is null
+            ? MessageBox.Show(message, caption, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+            : MessageBox.Show(owner, message, caption, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+
+        if (answer != MessageBoxResult.Yes)
+        {
+            ToastRequested?.Invoke("Administrator elevation was cancelled.", StatusKind.Warning);
+            return;
+        }
+
+        try
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = AppInfo.ExecutablePath,
+                UseShellExecute = true,
+                Verb = "runas"
+            };
+
+            string? target = _coreResult?.TargetExecutable;
+            if (!string.IsNullOrWhiteSpace(target))
+            {
+                startInfo.Arguments = "\"" + target + "\"";
+            }
+
+            Process.Start(startInfo);
+            Application.Current?.Shutdown();
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == NativeMethods.ERROR_CANCELLED)
+        {
+            ToastRequested?.Invoke("Administrator elevation was cancelled.", StatusKind.Warning);
+        }
+        catch (Exception ex)
+        {
+            ToastRequested?.Invoke("Could not restart as Administrator: " + ex.Message, StatusKind.Error);
+        }
+    }
+
+    private void CoreOpenDownloadPage_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: DependencyFinding finding })
+        {
+            return;
+        }
+
+        string? url = finding.Runtime?.InfoOrManualUrl;
+
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            ToastRequested?.Invoke("This component has no official download page.", StatusKind.Warning);
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+            ToastRequested?.Invoke("Opened the official download page in your browser.", StatusKind.Success);
+        }
+        catch (Exception ex)
+        {
+            ToastRequested?.Invoke("Could not open the download page: " + ex.Message, StatusKind.Error);
+        }
+    }
+
+    private async void CoreRestoreQuarantine_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: DependencyFinding finding } ||
+            string.IsNullOrWhiteSpace(finding.QuarantineRestorePath))
+        {
+            return;
+        }
+
+        OperationOutcome outcome = DependencyAuditService.RestoreQuarantinedDll(finding.QuarantineRestorePath!);
+        ToastRequested?.Invoke(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
+
+        DependencyAuditResult? result = _coreResult;
+        if (outcome.Success && result is not null)
+        {
+            await AuditCoreAsync(result.InputPath, result.TargetExecutable);
         }
     }
 

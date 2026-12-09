@@ -1,5 +1,8 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using System.Windows.Media;
+using WhyCantIDelete.Services;
 using WhyCantIDelete.Services.CoreFix;
 
 namespace WhyCantIDelete.Models.CoreFix;
@@ -69,7 +72,31 @@ public sealed class RuntimePackage
 
     public string? DownloadUrlX64 { get; init; }
 
+    /// <summary>Direct official redistributable binary (never a landing page) for x86.</summary>
+    public string? DirectDownloadUrlX86 { get; init; }
+
+    /// <summary>Direct official redistributable binary (never a landing page) for x64.</summary>
+    public string? DirectDownloadUrlX64 { get; init; }
+
+    public string? InstallerFileNameX86 { get; init; }
+
+    public string? InstallerFileNameX64 { get; init; }
+
+    /// <summary>Silent switches understood by the vendor installer.</summary>
+    public string? SilentInstallArgs { get; init; }
+
+    /// <summary>Official page shown when no silent direct binary exists.</summary>
+    public string? InfoOrManualUrl { get; init; }
+
     public bool IsQuarantineAdvisory { get; init; }
+
+    /// <summary>
+    /// True when this package can be downloaded and installed unattended for at least one
+    /// architecture (direct binary URL plus silent switches).
+    /// </summary>
+    public bool SupportsSilentInstall =>
+        !string.IsNullOrWhiteSpace(SilentInstallArgs) &&
+        (!string.IsNullOrWhiteSpace(DirectDownloadUrlX86) || !string.IsNullOrWhiteSpace(DirectDownloadUrlX64));
 
     public string DisplayName(PeArchitecture architecture)
     {
@@ -82,10 +109,69 @@ public sealed class RuntimePackage
 
     public string? DownloadUrl(PeArchitecture architecture)
         => architecture == PeArchitecture.X86 ? DownloadUrlX86 : DownloadUrlX64;
+
+    public string? DirectDownloadUrl(PeArchitecture architecture)
+        => architecture == PeArchitecture.X86 ? DirectDownloadUrlX86 : DirectDownloadUrlX64;
+
+    public string? InstallerFileName(PeArchitecture architecture)
+    {
+        string? explicitName = architecture == PeArchitecture.X86
+            ? InstallerFileNameX86
+            : InstallerFileNameX64;
+
+        if (!string.IsNullOrWhiteSpace(explicitName))
+        {
+            return explicitName;
+        }
+
+        string? url = DirectDownloadUrl(architecture);
+
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return null;
+        }
+
+        string fileName = Path.GetFileName(new Uri(url).LocalPath);
+        return string.IsNullOrWhiteSpace(fileName) ? null : fileName;
+    }
+
+    /// <summary>Install-time projection for one architecture (pure data, no WPF types).</summary>
+    public RuntimePackageSpec CreateSpec(PeArchitecture architecture) => new()
+    {
+        PackageId = Id,
+        DisplayName = DisplayName(architecture),
+        InstallerFileName = InstallerFileName(architecture) ?? string.Empty,
+        DirectDownloadUrl = DirectDownloadUrl(architecture),
+        SilentInstallArgs = SilentInstallArgs,
+        InfoOrManualUrl = InfoOrManualUrl
+    };
+}
+
+/// <summary>
+/// Flattened installer description handed to <see cref="RuntimeInstallerService"/>: exactly one
+/// architecture, one official binary URL and one silent switch string.
+/// </summary>
+public sealed class RuntimePackageSpec
+{
+    public string PackageId { get; init; } = string.Empty;
+
+    public string DisplayName { get; init; } = string.Empty;
+
+    public string InstallerFileName { get; init; } = string.Empty;
+
+    public string? DirectDownloadUrl { get; init; }
+
+    public string? SilentInstallArgs { get; init; }
+
+    public string? InfoOrManualUrl { get; init; }
+
+    public bool SupportsSilentInstall =>
+        !string.IsNullOrWhiteSpace(DirectDownloadUrl) &&
+        !string.IsNullOrWhiteSpace(SilentInstallArgs);
 }
 
 /// <summary>One audited DLL dependency, including resolution evidence and remediation data.</summary>
-public sealed class DependencyFinding
+public sealed class DependencyFinding : INotifyPropertyChanged
 {
     private static readonly Brush BlueBrush = Frozen("#38BDF8");
     private static readonly Brush EmeraldBrush = Frozen("#10B981");
@@ -116,6 +202,82 @@ public sealed class DependencyFinding
     /// instead of before process startup. An eager import of the same DLL always wins.
     /// </summary>
     public bool IsDelayLoad { get; set; }
+
+    // ---------------------------------------------------------------- UI presentation
+
+    private bool _isInstalling;
+    private double _installProgressValue;
+    private bool _isInstallProgressIndeterminate;
+    private string _installStatusText = string.Empty;
+
+    /// <summary>Full original path the quarantined backup would be restored to.</summary>
+    public string? QuarantineRestorePath { get; set; }
+
+    /// <summary>Populated by the audit when a matching <c>.bak</c> exists in <c>.corefix_quarantine</c>.</summary>
+    public bool CanRestoreQuarantine { get; set; }
+
+    public bool ShowDelayLoadBadge => IsDelayLoad;
+
+    public bool CanInstallRuntime => Status == DependencyStatus.Missing &&
+        Runtime?.SupportsSilentInstall == true;
+
+    public bool CanOpenDownloadPage => Status == DependencyStatus.Missing &&
+        Runtime?.SupportsSilentInstall != true &&
+        !string.IsNullOrWhiteSpace(Runtime?.InfoOrManualUrl);
+
+    /// <summary>Label reflects the privilege level: the action itself only proceeds elevated.</summary>
+    public string InstallButtonText => IsProcessElevated ? "Install Runtime" : "Install (Admin)";
+
+    public bool IsInstalling
+    {
+        get => _isInstalling;
+        set
+        {
+            if (SetField(ref _isInstalling, value))
+            {
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanStartInstall)));
+            }
+        }
+    }
+
+    /// <summary>Keeps the action button enabled until an install is actually running.</summary>
+    public bool CanStartInstall => !IsInstalling;
+
+    public double InstallProgressValue
+    {
+        get => _installProgressValue;
+        set => SetField(ref _installProgressValue, Math.Clamp(value, 0d, 100d));
+    }
+
+    public bool IsInstallProgressIndeterminate
+    {
+        get => _isInstallProgressIndeterminate;
+        set => SetField(ref _isInstallProgressIndeterminate, value);
+    }
+
+    public string InstallStatusText
+    {
+        get => _installStatusText;
+        set => SetField(ref _installStatusText, value ?? string.Empty);
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private static readonly Lazy<bool> ElevatedProbe = new(() => ProcessInspector.IsAdministrator);
+
+    private static bool IsProcessElevated => ElevatedProbe.Value;
+
+    private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+        {
+            return false;
+        }
+
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        return true;
+    }
 
     public HashSet<string> RequiredBy { get; } = new(StringComparer.OrdinalIgnoreCase);
 
