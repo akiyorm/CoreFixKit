@@ -54,6 +54,10 @@ public partial class MainWindow : Window
     private AppPage _previousPrimaryPage = AppPage.CoreFixLib;
     private HwndSource? _hwndSource;
     private readonly DispatcherTimer _adminDragTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(40) };
+    private bool _adminDropCompleted;
+    private NativeMethods.LowLevelMouseProc? _mouseHookCallback;
+    private IntPtr _mouseHookHandle;
+    private int _globalLeftButtonDown;
 
     public MainWindow()
     {
@@ -98,16 +102,8 @@ public partial class MainWindow : Window
             IntPtr handle = new WindowInteropHelper(this).Handle;
             _hwndSource = HwndSource.FromHwnd(handle);
             _hwndSource?.AddHook(WindowMessageHook);
-            if (ProcessInspector.IsAdministrator)
-            {
-                // WPF's RegisterDragDrop OLE target is blocked by UIPI when
-                // Explorer (medium integrity) sends a drop to an elevated app.
-                NativeMethods.RevokeDragDrop(handle);
-                NativeMethods.ChangeWindowMessageFilterEx(handle, NativeMethods.WM_DROPFILES, NativeMethods.MSGFLT_ALLOW, IntPtr.Zero);
-                NativeMethods.ChangeWindowMessageFilterEx(handle, NativeMethods.WM_COPYDATA, NativeMethods.MSGFLT_ALLOW, IntPtr.Zero);
-                NativeMethods.ChangeWindowMessageFilterEx(handle, NativeMethods.WM_COPYGLOBALDATA, NativeMethods.MSGFLT_ALLOW, IntPtr.Zero);
-                NativeMethods.DragAcceptFiles(handle, true);
-            }
+            ReconfigureElevatedDropTarget();
+            InstallAdminMouseHook();
             int enabled = 1;
             int result = NativeMethods.DwmSetWindowAttribute(
                 handle,
@@ -126,6 +122,54 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ReconfigureElevatedDropTarget()
+    {
+        if (!ProcessInspector.IsAdministrator)
+        {
+            return;
+        }
+
+        IntPtr hwnd = new WindowInteropHelper(this).Handle;
+        NativeMethods.RevokeDragDrop(hwnd);
+        NativeMethods.ChangeWindowMessageFilterEx(hwnd, NativeMethods.WM_DROPFILES, NativeMethods.MSGFLT_ALLOW, IntPtr.Zero);
+        NativeMethods.ChangeWindowMessageFilterEx(hwnd, NativeMethods.WM_COPYDATA, NativeMethods.MSGFLT_ALLOW, IntPtr.Zero);
+        NativeMethods.ChangeWindowMessageFilterEx(hwnd, NativeMethods.WM_COPYGLOBALDATA, NativeMethods.MSGFLT_ALLOW, IntPtr.Zero);
+        NativeMethods.DragAcceptFiles(hwnd, true);
+    }
+
+    private void InstallAdminMouseHook()
+    {
+        if (!ProcessInspector.IsAdministrator || _mouseHookHandle != IntPtr.Zero)
+        {
+            return;
+        }
+
+        _mouseHookCallback = AdminMouseHookCallback;
+        _mouseHookHandle = NativeMethods.SetWindowsHookEx(
+            NativeMethods.WH_MOUSE_LL,
+            _mouseHookCallback,
+            NativeMethods.GetModuleHandle(null),
+            0);
+    }
+
+    private IntPtr AdminMouseHookCallback(int code, IntPtr wParam, IntPtr lParam)
+    {
+        if (code >= 0)
+        {
+            int message = unchecked((int)wParam.ToInt64());
+            if (message == NativeMethods.WM_LBUTTONDOWN)
+            {
+                Volatile.Write(ref _globalLeftButtonDown, 1);
+            }
+            else if (message == NativeMethods.WM_LBUTTONUP)
+            {
+                Volatile.Write(ref _globalLeftButtonDown, 0);
+            }
+        }
+
+        return NativeMethods.CallNextHookEx(_mouseHookHandle, code, wParam, lParam);
+    }
+
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
         if (_initialized)
@@ -136,6 +180,8 @@ public partial class MainWindow : Window
         _initialized = true;
 
         UpdatePrivilegeUi();
+        ReconfigureElevatedDropTarget();
+        InstallAdminMouseHook();
         UpdateChrome();
 
         ApplyOrbState(
@@ -166,6 +212,11 @@ public partial class MainWindow : Window
                 _hwndSource = null;
             }
             _adminDragTimer.Stop();
+            if (_mouseHookHandle != IntPtr.Zero)
+            {
+                NativeMethods.UnhookWindowsHookEx(_mouseHookHandle);
+                _mouseHookHandle = IntPtr.Zero;
+            }
         }
         catch
         {
@@ -362,6 +413,7 @@ public partial class MainWindow : Window
         else
         {
             ResetDragOverlay();
+            _adminDragTimer.Stop();
         }
     }
 
@@ -491,6 +543,7 @@ public partial class MainWindow : Window
             {
                 var buffer = new StringBuilder(32768);
                 NativeMethods.DragQueryFileW(wParam, 0, buffer, buffer.Capacity);
+                _adminDropCompleted = true;
                 ResetDragOverlay();
                 RouteDroppedPathAsync(buffer.ToString());
             }
@@ -508,25 +561,21 @@ public partial class MainWindow : Window
     private void AdminDragTimer_Tick(object? sender, EventArgs e)
     {
         IntPtr hwnd = new WindowInteropHelper(this).Handle;
-        IntPtr foreground = NativeMethods.GetForegroundWindow();
-        NativeMethods.GetWindowThreadProcessId(foreground, out uint foregroundThread);
-        var gui = new NativeMethods.GUITHREADINFO
-        {
-            cbSize = (uint)Marshal.SizeOf<NativeMethods.GUITHREADINFO>()
-        };
-        bool guiInfoAvailable = foregroundThread != 0 && NativeMethods.GetGUIThreadInfo(foregroundThread, ref gui);
-        bool externalDrag = foreground != hwnd &&
-            ((guiInfoAvailable && gui.hwndCapture != IntPtr.Zero) ||
-             (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) != 0);
-
-        if (!ProcessInspector.IsAdministrator || !IsDropEnabledPage() ||
-            !externalDrag ||
+        if (!ProcessInspector.IsAdministrator || !IsDropEnabledPage() || WindowState == WindowState.Minimized ||
+            Volatile.Read(ref _globalLeftButtonDown) == 0 ||
             !NativeMethods.GetCursorPos(out NativeMethods.POINT point) ||
             !NativeMethods.GetWindowRect(hwnd, out NativeMethods.RECT rect) ||
             point.X < rect.Left || point.X >= rect.Right || point.Y < rect.Top || point.Y >= rect.Bottom)
         {
+            _adminDropCompleted = false;
             ResetDragOverlay();
             _adminDragTimer.Stop();
+            return;
+        }
+
+        if (_adminDropCompleted)
+        {
+            DropOverlay.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -600,7 +649,6 @@ public partial class MainWindow : Window
     private void ResetDragOverlay()
     {
         DropOverlay.Visibility = Visibility.Collapsed;
-        _adminDragTimer.Stop();
     }
 
     private async void Window_Drop(object sender, DragEventArgs e)
