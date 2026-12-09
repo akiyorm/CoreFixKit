@@ -1624,17 +1624,18 @@ public partial class MainWindow : Window
         bool core = _viewModel.CurrentPage == AppPage.CoreFixLib;
         bool updates = _viewModel.CurrentPage == AppPage.Updates;
 
-        SetDockState(DeleteFixTabButton, DeleteFixIndicator, delete);
-        SetDockState(CoreFixTabButton, CoreFixIndicator, core);
-        SetDockState(UpdatesTabButton, UpdatesIndicator, updates);
+        SetDockState(DeleteFixTabButton, delete);
+        SetDockState(CoreFixTabButton, core);
+        SetDockState(UpdatesTabButton, updates);
     }
 
-    private void SetDockState(Button button, Border indicator, bool active)
+    private void SetDockState(Button button, bool active)
     {
         button.Foreground = (Brush)FindResource(active ? "AccentBlueBrush" : "TextSecondaryBrush");
         button.Background = active ? HexBrush("#122330") : Brushes.Transparent;
         button.BorderBrush = active ? HexBrush("#1E3A52") : Brushes.Transparent;
-        indicator.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        var strip = button.Template?.FindName("ActiveStrip", button) as Border;
+        if (strip != null) strip.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async void CoreBrowseFile_Click(object sender, RoutedEventArgs e)
