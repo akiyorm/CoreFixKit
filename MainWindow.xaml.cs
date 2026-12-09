@@ -256,20 +256,35 @@ public partial class MainWindow : Window
         }
     }
 
+    // PreviewMouseLeftButtonDown (tunnel) fires top-down before any child sees the event.
+    // This is the only reliable drag hook for AllowsTransparency="True" layered windows.
     private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ChangedButton != MouseButton.Left)
+        DependencyObject? current = e.OriginalSource as DependencyObject;
+        while (current != null)
         {
-            return;
+            if (current is System.Windows.Controls.Primitives.ButtonBase ||
+                ReferenceEquals(current, HeaderButtonsPanel))
+            {
+                return;
+            }
+
+            current = current is Visual or System.Windows.Media.Media3D.Visual3D
+                ? VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
         }
 
-        try
+        if (e.ChangedButton == MouseButton.Left && e.ButtonState == MouseButtonState.Pressed)
         {
-            DragMove();
-        }
-        catch (InvalidOperationException)
-        {
-            // The window was released between the mouse event and DragMove.
+            e.Handled = true;
+            try
+            {
+                DragMove();
+            }
+            catch (InvalidOperationException)
+            {
+                // Mouse button was released before DragMove entered the move loop.
+            }
         }
     }
 
@@ -807,9 +822,12 @@ public partial class MainWindow : Window
 
     private IntPtr WindowMessageHook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if ((uint)message is NativeMethods.WM_SETCURSOR or NativeMethods.WM_NCHITTEST)
+        if ((uint)message == NativeMethods.WM_NCHITTEST || (uint)message == NativeMethods.WM_SETCURSOR)
         {
-            if (ProcessInspector.IsAdministrator && IsDropEnabledPage()) _adminDragTimer.Start();
+            if (ProcessInspector.IsAdministrator && IsDropEnabledPage())
+            {
+                _adminDragTimer.Start();
+            }
         }
 
         if ((uint)message != NativeMethods.WM_DROPFILES)

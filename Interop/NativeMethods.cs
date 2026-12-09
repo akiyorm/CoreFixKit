@@ -76,6 +76,8 @@ internal static class NativeMethods
     internal const int WM_MOUSEMOVE = 0x0200;
     internal const int WM_LBUTTONDOWN = 0x0201;
     internal const int WM_LBUTTONUP = 0x0202;
+    internal const uint WM_NCLBUTTONDOWN = 0x00A1;
+    internal const uint WM_SYSCOMMAND = 0x0112;
 
     internal const uint PROCESS_VM_READ = 0x0010;
     internal const uint PROCESS_QUERY_INFORMATION_AND_VM_READ =
@@ -560,6 +562,9 @@ internal static class NativeMethods
         IntPtr hService,
         uint dwControl,
         ref SERVICE_STATUS lpServiceStatus);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
     // ------------------------------------------------------------- helpers
 

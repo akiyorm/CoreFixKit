@@ -64,7 +64,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     // Single source of truth for the displayed version. Seeded from the update
     // channel and refreshed whenever an update check reports a newer build.
-    private string _currentVersion = UpdateService.CurrentVersion;
+    private string _currentVersion = AppInfo.AppVersion;
 
     public MainViewModel(AppSettings settings)
     {
@@ -402,19 +402,25 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public bool HasReleaseLink => !string.IsNullOrWhiteSpace(_releaseUrl);
 
+    /// <summary>
+    /// Current application version (e.g. "1.0.0").
+    /// </summary>
+    public string AppVersion => _currentVersion;
+
     public string CurrentVersionText => $"v{_currentVersion}";
 
     /// <summary>
     /// Numeric version shown by the update channel and the Updates page.
     /// The -BETA suffix is reserved for the header badge.
     /// </summary>
-    public string BaseVersion => _currentVersion;
+    public string BaseVersion =>
+        _currentVersion.Replace("-BETA", string.Empty, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Header badge text. Pulled from the same version data the update channel
     /// uses, so a new build automatically shows its real version everywhere.
     /// </summary>
-    public string VersionBadgeText => $"Version {_currentVersion}-BETA";
+    public string VersionBadgeText => $"Version {_currentVersion}";
 
     public void ApplyUpdateResult(UpdateCheckResult result)
     {
@@ -422,9 +428,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
             !string.Equals(_currentVersion, result.CurrentVersion, StringComparison.Ordinal))
         {
             _currentVersion = result.CurrentVersion;
+            OnPropertyChanged(nameof(AppVersion));
             OnPropertyChanged(nameof(CurrentVersionText));
-            OnPropertyChanged(nameof(VersionBadgeText));
             OnPropertyChanged(nameof(BaseVersion));
+            OnPropertyChanged(nameof(VersionBadgeText));
         }
 
         UpdateStatusText = result.Summary;

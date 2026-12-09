@@ -1,4 +1,4 @@
-﻿using System.Net.Http;
+using System.Net.Http;
 using System.Reflection;
 using System.Text.Json;
 
@@ -34,16 +34,8 @@ public sealed class UpdateService
 
     private static readonly HttpClient Client = CreateClient();
 
-    public static string CurrentVersion
-    {
-        get
-        {
-            Version? version = Assembly.GetExecutingAssembly().GetName().Version;
-            return version is null
-                ? "0.2.5.1"
-                : version.ToString(version.Revision > 0 ? 4 : 3);
-        }
-    }
+    public static string CurrentVersion =>
+        AppInfo.AppVersion.Replace("-BETA", string.Empty, StringComparison.OrdinalIgnoreCase);
 
     public async Task<UpdateCheckResult> CheckAsync(CancellationToken cancellationToken = default)
     {
