@@ -34,7 +34,7 @@ public partial class CrashFixView : UserControl
         CrashIdleHero.Visibility = Visibility.Visible;
         CrashResultsScroll.Visibility = Visibility.Collapsed;
 
-        StartHaloPulse();
+        StartMonitorAnimations();
     }
 
     /// <summary>Raised when this page needs the shell to surface a toast message.</summary>
@@ -62,21 +62,72 @@ public partial class CrashFixView : UserControl
 
     // ------------------------------------------------------------------ animations
 
-    /// <summary>Opacity-only pulse: GPU composited, capped at 60 FPS, no bitmap effects.</summary>
-    private void StartHaloPulse()
+    /// <summary>
+    /// Crash-trace monitor motion: a read-out sweep (translate), a fault ping (scale + opacity)
+    /// and two indicator pulses (opacity). Every animated property is GPU composited and capped
+    /// at 60 FPS; no bitmap effects are involved.
+    /// </summary>
+    private void StartMonitorAnimations()
     {
-        var pulse = new DoubleAnimation
+        var sweep = new DoubleAnimation
         {
-            From = 0.12,
-            To = 0.32,
-            Duration = TimeSpan.FromSeconds(2.4),
+            From = -58,
+            To = 300,
+            Duration = TimeSpan.FromSeconds(3.6),
+            RepeatBehavior = RepeatBehavior.Forever
+        };
+
+        Timeline.SetDesiredFrameRate(sweep, 60);
+        CrashSweepTranslate.BeginAnimation(TranslateTransform.XProperty, sweep);
+
+        var pingScale = new DoubleAnimation
+        {
+            From = 0.6,
+            To = 4.2,
+            Duration = TimeSpan.FromSeconds(2.8),
+            RepeatBehavior = RepeatBehavior.Forever
+        };
+
+        Timeline.SetDesiredFrameRate(pingScale, 60);
+        CrashPingScale.BeginAnimation(ScaleTransform.ScaleXProperty, pingScale);
+        CrashPingScale.BeginAnimation(ScaleTransform.ScaleYProperty, pingScale);
+
+        var pingFade = new DoubleAnimation
+        {
+            From = 0.5,
+            To = 0.0,
+            Duration = TimeSpan.FromSeconds(2.8),
+            RepeatBehavior = RepeatBehavior.Forever
+        };
+
+        Timeline.SetDesiredFrameRate(pingFade, 60);
+        CrashPing.BeginAnimation(OpacityProperty, pingFade);
+
+        var recordPulse = new DoubleAnimation
+        {
+            From = 1.0,
+            To = 0.25,
+            Duration = TimeSpan.FromSeconds(1.3),
             AutoReverse = true,
             RepeatBehavior = RepeatBehavior.Forever,
             EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
         };
 
-        Timeline.SetDesiredFrameRate(pulse, 60);
-        CrashHalo.BeginAnimation(OpacityProperty, pulse);
+        Timeline.SetDesiredFrameRate(recordPulse, 60);
+        CrashRecDot.BeginAnimation(OpacityProperty, recordPulse);
+
+        var faultPulse = new DoubleAnimation
+        {
+            From = 1.0,
+            To = 0.45,
+            Duration = TimeSpan.FromSeconds(1.7),
+            AutoReverse = true,
+            RepeatBehavior = RepeatBehavior.Forever,
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+        };
+
+        Timeline.SetDesiredFrameRate(faultPulse, 60);
+        CrashFaultDot.BeginAnimation(OpacityProperty, faultPulse);
     }
 
     private static void AnimateOpacity(UIElement element, double from, double to, int milliseconds)
@@ -245,6 +296,7 @@ public partial class CrashFixView : UserControl
         CrashSeverityBadge.BorderBrush = severityBrush;
         CrashSeverityText.Foreground = severityBrush;
         CrashSeverityText.Text = result.Severity.ToUpperInvariant();
+        CrashSignatureCard.BorderBrush = TintedBorder(severityBrush, 0.42);
         CrashSourceBadge.Text = result.SourceText.StartsWith("Windows Error Reporting", StringComparison.Ordinal)
             ? "WER"
             : result.Source switch
@@ -280,6 +332,24 @@ public partial class CrashFixView : UserControl
         bool canOpenCoreFix = !string.IsNullOrWhiteSpace(result.ApplicationPath) &&
                               result.ApplicationPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
         CrashOpenCoreFixButton.Visibility = canOpenCoreFix ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Severity-tinted card outline without introducing an effect or a new brush resource.</summary>
+    private static Brush TintedBorder(Brush source, double opacity)
+    {
+        if (source is not SolidColorBrush solid)
+        {
+            return source;
+        }
+
+        var tinted = new SolidColorBrush(Color.FromArgb(
+            (byte)Math.Clamp(opacity * 255, 0, 255),
+            solid.Color.R,
+            solid.Color.G,
+            solid.Color.B));
+
+        tinted.Freeze();
+        return tinted;
     }
 
     private void ApplyModuleStateBadge(CrashAnalysisResult result)

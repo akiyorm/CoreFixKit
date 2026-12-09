@@ -42,6 +42,85 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="VerticalAlignment" Value="Top" />
         </Style>
+
+        <!-- Primary action: muted teal fill, GPU-only press/hover scale. -->
+        <Style x:Key="CrashActionPrimary" TargetType="Button">
+            <Setter Property="Background" Value="#0E2831" />
+            <Setter Property="BorderBrush" Value="#1D4B59" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="#7DE7F5" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Height" Value="40" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Surface"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="12"
+                                RenderTransformOrigin="0.5,0.5">
+                            <Border.RenderTransform>
+                                <ScaleTransform x:Name="ActionScale" ScaleX="1" ScaleY="1" />
+                            </Border.RenderTransform>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="#123641" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="#2A6B7D" />
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard Timeline.DesiredFrameRate="60">
+                                            <DoubleAnimation Storyboard.TargetName="ActionScale" Storyboard.TargetProperty="ScaleX" To="1.02" Duration="0:0:0.16" />
+                                            <DoubleAnimation Storyboard.TargetName="ActionScale" Storyboard.TargetProperty="ScaleY" To="1.02" Duration="0:0:0.16" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard Timeline.DesiredFrameRate="60">
+                                            <DoubleAnimation Storyboard.TargetName="ActionScale" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.2" />
+                                            <DoubleAnimation Storyboard.TargetName="ActionScale" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.2" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard Timeline.DesiredFrameRate="60">
+                                            <DoubleAnimation Storyboard.TargetName="ActionScale" Storyboard.TargetProperty="ScaleX" To="0.975" Duration="0:0:0.07" />
+                                            <DoubleAnimation Storyboard.TargetName="ActionScale" Storyboard.TargetProperty="ScaleY" To="0.975" Duration="0:0:0.07" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard Timeline.DesiredFrameRate="60">
+                                            <DoubleAnimation Storyboard.TargetName="ActionScale" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.14" />
+                                            <DoubleAnimation Storyboard.TargetName="ActionScale" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.14" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Secondary action: outlined, same metrics as the primary. -->
+        <Style x:Key="CrashActionGhost" TargetType="Button" BasedOn="{StaticResource CrashActionPrimary}">
+            <Setter Property="Background" Value="#11161F" />
+            <Setter Property="BorderBrush" Value="#26303E" />
+            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+            <Setter Property="FontWeight" Value="Normal" />
+        </Style>
     </UserControl.Resources>
 
     <Grid x:Name="PageCrash">
@@ -53,56 +132,148 @@
                 <TranslateTransform x:Name="CrashIdleSlide" Y="0" />
             </Grid.RenderTransform>
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="16,4,10,16">
-                <StackPanel Margin="0,10,0,0">
-                    <Grid Width="132" Height="132" HorizontalAlignment="Center">
-                        <Ellipse x:Name="CrashHalo" Width="120" Height="120" Opacity="0.22" CacheMode="BitmapCache" RenderTransformOrigin="0.5,0.5">
+                <StackPanel Margin="0,6,0,0">
+                    <!-- ==================== CRASH TRACE MONITOR ==================== -->
+                    <!-- Deliberately linear and instrument-like, so CrashFix never reads as a
+                         copy of the CoreFixLib radar rings. Only RenderTransform / Opacity
+                         are animated (GPU composited, 60 FPS, no BitmapEffects). -->
+                    <Grid Width="308" Height="168" HorizontalAlignment="Center">
+                        <Ellipse Width="266" Height="168" Opacity="0.55" IsHitTestVisible="False">
                             <Ellipse.Fill>
                                 <RadialGradientBrush>
-                                    <GradientStop Color="#66EF4444" Offset="0" />
-                                    <GradientStop Color="#00EF4444" Offset="1" />
+                                    <GradientStop Color="#2A22D3EE" Offset="0" />
+                                    <GradientStop Color="#0016404F" Offset="1" />
                                 </RadialGradientBrush>
                             </Ellipse.Fill>
                         </Ellipse>
-                        <Ellipse Width="122" Height="122" Stroke="{StaticResource AccentCyanBrush}" StrokeThickness="1.1" StrokeDashArray="20 9 3 9" Opacity="0.55" />
-                        <Ellipse Width="96" Height="96" Fill="#10141A" Stroke="{StaticResource BorderBrush}" StrokeThickness="1" />
-                        <Viewbox Width="52" Height="52" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Path Data="M3,12 H7.5 L10,5.5 L13.5,18.5 L16.5,10.5 H21"
-                                  Stroke="{StaticResource AccentCyanBrush}"
-                                  StrokeThickness="1.9"
-                                  StrokeStartLineCap="Round"
-                                  StrokeEndLineCap="Round"
-                                  StrokeLineJoin="Round"
-                                  Fill="Transparent" />
-                        </Viewbox>
+
+                        <Border Width="300" Height="136" VerticalAlignment="Center"
+                                CornerRadius="14"
+                                BorderBrush="#1B2A38"
+                                BorderThickness="1"
+                                SnapsToDevicePixels="True">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Color="#0D141D" Offset="0" />
+                                    <GradientStop Color="#070A0F" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <Grid ClipToBounds="True">
+                                <Canvas Width="300" Height="136" ClipToBounds="True">
+                                    <!-- instrument grid -->
+                                    <!-- top edge highlight: 1px static gradient, no effect -->
+                                    <Rectangle Canvas.Left="0" Canvas.Top="0" Width="300" Height="1">
+                                        <Rectangle.Fill>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                <GradientStop Color="#001E3B49" Offset="0" />
+                                                <GradientStop Color="#6622D3EE" Offset="0.5" />
+                                                <GradientStop Color="#001E3B49" Offset="1" />
+                                            </LinearGradientBrush>
+                                        </Rectangle.Fill>
+                                    </Rectangle>
+
+                                    <Line X1="0" Y1="34" X2="300" Y2="34" Stroke="#111A24" StrokeThickness="1" />
+                                    <Line X1="0" Y1="68" X2="300" Y2="68" Stroke="#16222D" StrokeThickness="1" />
+                                    <Line X1="0" Y1="102" X2="300" Y2="102" Stroke="#111A24" StrokeThickness="1" />
+                                    <Line X1="60" Y1="0" X2="60" Y2="136" Stroke="#0F1720" StrokeThickness="1" />
+                                    <Line X1="120" Y1="0" X2="120" Y2="136" Stroke="#0F1720" StrokeThickness="1" />
+                                    <Line X1="180" Y1="0" X2="180" Y2="136" Stroke="#0F1720" StrokeThickness="1" />
+                                    <Line X1="240" Y1="0" X2="240" Y2="136" Stroke="#0F1720" StrokeThickness="1" />
+
+                                    <!-- crash trace: flat line, QRS spike at x=92, small T wave -->
+                                    <Path Data="M0,68 H56 L62,68 L67,55 L72,82 L78,44 L84,96 L92,24 L100,68 L114,68 H166 L172,60 L180,68 H300"
+                                          Stroke="#22D3EE"
+                                          StrokeThickness="1.6"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round"
+                                          StrokeLineJoin="Round"
+                                          Fill="Transparent"
+                                          Opacity="0.9" />
+
+                                    <!-- travelling read-out sweep (translate only) -->
+                                    <Rectangle x:Name="CrashSweep"
+                                               Canvas.Left="0" Canvas.Top="0"
+                                               Width="58" Height="136"
+                                               Opacity="0.55"
+                                               IsHitTestVisible="False"
+                                               CacheMode="BitmapCache">
+                                        <Rectangle.Fill>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                <GradientStop Color="#00000000" Offset="0" />
+                                                <GradientStop Color="#2622D3EE" Offset="0.78" />
+                                                <GradientStop Color="#8C22D3EE" Offset="1" />
+                                            </LinearGradientBrush>
+                                        </Rectangle.Fill>
+                                        <Rectangle.RenderTransform>
+                                            <TranslateTransform x:Name="CrashSweepTranslate" X="-58" />
+                                        </Rectangle.RenderTransform>
+                                    </Rectangle>
+
+                                    <!-- fault ping: scale + opacity only -->
+                                    <Ellipse x:Name="CrashPing"
+                                             Canvas.Left="83" Canvas.Top="15"
+                                             Width="18" Height="18"
+                                             Stroke="#F43F5E"
+                                             StrokeThickness="1.1"
+                                             Opacity="0"
+                                             IsHitTestVisible="False"
+                                             RenderTransformOrigin="0.5,0.5"
+                                             CacheMode="BitmapCache">
+                                        <Ellipse.RenderTransform>
+                                            <ScaleTransform x:Name="CrashPingScale" ScaleX="0.6" ScaleY="0.6" />
+                                        </Ellipse.RenderTransform>
+                                    </Ellipse>
+
+                                    <Ellipse x:Name="CrashFaultDot"
+                                             Canvas.Left="89" Canvas.Top="21"
+                                             Width="6" Height="6"
+                                             Fill="#FB7185" />
+
+                                    <!-- panel caption row -->
+                                    <StackPanel Canvas.Left="12" Canvas.Top="9" Orientation="Horizontal">
+                                        <Ellipse x:Name="CrashRecDot" Width="5" Height="5" Fill="#F43F5E" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <TextBlock Text="CRASH TRACE" FontSize="8" FontWeight="Bold" Foreground="#5C6C7E" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <TextBlock Canvas.Left="238" Canvas.Top="9" Text="READ-ONLY" FontSize="8" FontWeight="Bold" Foreground="#3D4A58" />
+
+                                    <!-- idle read-out: neutral, never fake crash data -->
+                                    <TextBlock Canvas.Left="12" Canvas.Top="112"
+                                               Text="AWAITING CRASH RECORD"
+                                               FontFamily="Cascadia Mono, Consolas"
+                                               FontSize="8"
+                                               Foreground="#35434F" />
+                                </Canvas>
+                            </Grid>
+                        </Border>
                     </Grid>
 
-                    <TextBlock Text="Drop a crash report, dump or executable"
-                               Margin="0,14,0,0"
+                    <TextBlock Text="Drop a crash record or executable"
+                               Margin="0,10,0,0"
                                HorizontalAlignment="Center"
-                               FontSize="15"
+                               FontSize="16"
                                FontWeight="SemiBold"
                                TextAlignment="Center"
                                TextWrapping="Wrap"
                                Foreground="{StaticResource TextPrimaryBrush}" />
-                    <TextBlock Text="Reads Windows Error Reporting .wer files, .dmp minidumps and live NTSTATUS exits — then validates the faulting module."
+                    <TextBlock Text="Resolves the faulting module from a .wer report, a .dmp minidump or a live NTSTATUS exit."
                                Margin="0,6,0,0"
-                               Width="300"
+                               Width="296"
                                HorizontalAlignment="Center"
                                TextAlignment="Center"
                                TextWrapping="Wrap"
-                               FontSize="11"
-                               LineHeight="16"
+                               FontSize="10.5"
+                               LineHeight="15"
                                Foreground="{StaticResource TextSecondaryBrush}" />
 
-                    <Grid Margin="0,14,0,0" Width="300">
+                    <Grid Margin="0,15,0,0" Width="300">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="8" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Button Grid.Column="0" Style="{StaticResource SelectPickerButton}" Height="40" Click="CrashBrowseReport_Click">
+                        <Button Grid.Column="0" Style="{StaticResource CrashActionPrimary}" Click="CrashBrowseReport_Click" ToolTip="Open a Windows Error Reporting .wer report or a .dmp minidump">
                             <StackPanel Orientation="Horizontal">
-                                <Viewbox Width="14" Height="14" Margin="0,-1,8,0" VerticalAlignment="Center">
+                                <Viewbox Width="13" Height="13" Margin="0,-1,7,0" VerticalAlignment="Center">
                                     <Path Data="M5,3 H14 L19,8 V21 H5 Z M14,3 V8 H19"
                                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                           StrokeThickness="1.5"
@@ -112,9 +283,9 @@
                                 <TextBlock Text="Select report" />
                             </StackPanel>
                         </Button>
-                        <Button Grid.Column="2" Style="{StaticResource SelectPickerButton}" Height="40" Click="CrashMonitorExe_Click">
+                        <Button Grid.Column="2" Style="{StaticResource CrashActionGhost}" Click="CrashMonitorExe_Click" ToolTip="Launch the application and capture its exit status">
                             <StackPanel Orientation="Horizontal">
-                                <Viewbox Width="14" Height="14" Margin="0,-1,8,0" VerticalAlignment="Center">
+                                <Viewbox Width="13" Height="13" Margin="0,-1,7,0" VerticalAlignment="Center">
                                     <Path Data="M8,4 L18,12 L8,20 Z"
                                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                           StrokeThickness="1.6"
@@ -127,13 +298,19 @@
                     </Grid>
 
                     <Button Content="Scan recent crashes on this PC"
-                            Margin="0,9,0,0"
+                            Margin="0,10,0,0"
                             HorizontalAlignment="Center"
                             Style="{StaticResource LinkButton}"
                             Click="CrashScanRecent_Click" />
 
-                    <Border Margin="0,12,0,0" Padding="10,6" HorizontalAlignment="Center" CornerRadius="9" Background="#101318" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
-                        <TextBlock Text="WER reports · Minidumps · Live launch monitor" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" />
+                    <Border Margin="0,12,0,0" Padding="10,5" HorizontalAlignment="Center" CornerRadius="9" Background="#0D1219" BorderBrush="#1B2431" BorderThickness="1">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="WER" FontSize="9" FontWeight="Bold" Foreground="#4E6472" />
+                            <TextBlock Text="·" FontSize="9" Foreground="#2C3742" Margin="6,0" />
+                            <TextBlock Text="MINIDUMP" FontSize="9" FontWeight="Bold" Foreground="#4E6472" />
+                            <TextBlock Text="·" FontSize="9" Foreground="#2C3742" Margin="6,0" />
+                            <TextBlock Text="LIVE NTSTATUS" FontSize="9" FontWeight="Bold" Foreground="#4E6472" />
+                        </StackPanel>
                     </Border>
 
                     <!-- RECENT CRASHES -->
@@ -204,7 +381,7 @@
                 </Grid>
 
                 <!-- SIGNATURE / ASSESSMENT -->
-                <Border Style="{StaticResource Card}" Padding="14">
+                <Border x:Name="CrashSignatureCard" Style="{StaticResource Card}" Padding="14">
                     <StackPanel>
                         <TextBlock Text="CRASH SIGNATURE" Style="{StaticResource GroupHeading}" Margin="0,0,0,8" />
                         <TextBlock x:Name="CrashHeadline" Text="Crash recorded" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" />

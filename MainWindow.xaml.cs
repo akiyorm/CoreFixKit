@@ -194,7 +194,9 @@ public partial class MainWindow : Window
         }
         else if (!string.IsNullOrWhiteSpace(App.StartupPath))
         {
-            await DeleteFixPageView.LoadAndInspectPath(App.StartupPath);
+            // One router for every external path: a dropped .wer/.dmp lands in CrashFix,
+            // everything else keeps the original DeleteFix/CoreFixLib behaviour.
+            await RouteDroppedPathAsync(App.StartupPath);
         }
         else
         {
@@ -343,7 +345,7 @@ public partial class MainWindow : Window
                     ShowToast("Multiple clipboard items found; inspecting the first one.", StatusKind.Warning);
                 }
 
-                RouteDroppedPathAsync(clipboardPath);
+                _ = RouteDroppedPathAsync(clipboardPath);
             }
             else
             {
@@ -892,7 +894,7 @@ public partial class MainWindow : Window
                 NativeMethods.DragQueryFileW(wParam, 0, buffer, buffer.Capacity);
                 _adminDropCompleted = true;
                 ResetDragOverlay();
-                RouteDroppedPathAsync(buffer.ToString());
+                _ = RouteDroppedPathAsync(buffer.ToString());
             }
         }
         finally
@@ -973,7 +975,7 @@ public partial class MainWindow : Window
         DropOverlay.Visibility = Visibility.Visible;
     }
 
-    private async void RouteDroppedPathAsync(string path)
+    private async Task RouteDroppedPathAsync(string path)
     {
         if (!PathExists(path)) return;
 
@@ -1084,7 +1086,7 @@ public partial class MainWindow : Window
         }
 
         // Every page shares one smart router, matching the elevated WM_DROPFILES path.
-        RouteDroppedPathAsync(dropped[0]);
+        _ = RouteDroppedPathAsync(dropped[0]);
     }
 
     private void UpdateDragState(DragEventArgs e)

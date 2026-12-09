@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows.Media;
 using WhyCantIDelete.Services.CoreFix;
 
@@ -61,9 +62,9 @@ public sealed class CrashModuleInfo
     {
         null => "—",
         0 => "0 B (empty file)",
-        < 1024 => FileSizeBytes.Value + " B",
-        < 1024 * 1024 => (FileSizeBytes.Value / 1024d).ToString("0.0") + " KB",
-        _ => (FileSizeBytes.Value / (1024d * 1024d)).ToString("0.0") + " MB"
+        < 1024 => FileSizeBytes.Value.ToString("0", CultureInfo.InvariantCulture) + " B",
+        < 1024 * 1024 => (FileSizeBytes.Value / 1024d).ToString("0.0", CultureInfo.InvariantCulture) + " KB",
+        _ => (FileSizeBytes.Value / (1024d * 1024d)).ToString("0.0", CultureInfo.InvariantCulture) + " MB"
     };
 
     public string BaseOffsetText => BaseAddress == 0
@@ -97,7 +98,9 @@ public sealed class CrashModuleInfo
 
         if (IsLocalOverlay)
         {
-            return "Loaded from the application folder, so it wins over the system copy (DLL shadowing).";
+            return string.IsNullOrWhiteSpace(ShadowedSystemPath)
+                ? "Loaded from the application folder, so it always takes priority over a system copy."
+                : "Loaded from the application folder, so it shadows the system copy (DLL shadowing).";
         }
 
         return IsSystemModule
