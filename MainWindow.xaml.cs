@@ -65,6 +65,10 @@ public partial class MainWindow : Window
     private int _globalLeftButtonDown;
     private NativeMethods.POINT _leftDownPoint;
     private int _hasLeftDownPoint;
+    private DispatcherTimer? _userModeBannerTimer;
+    private bool _userModeBannerReady;
+    private bool _userModeBannerDismissed;
+    private bool _userModeBannerShown;
 
     public MainWindow()
     {
@@ -209,6 +213,7 @@ public partial class MainWindow : Window
         ReconfigureElevatedDropTarget();
         InstallAdminMouseHook();
         UpdateChrome();
+        StartUserModeBannerTimer();
 
         ApplyOrbState(
             OrbVisualState.Idle,
@@ -238,6 +243,7 @@ public partial class MainWindow : Window
                 _hwndSource = null;
             }
             _adminDragTimer.Stop();
+            _userModeBannerTimer?.Stop();
             if (_mouseHookHandle != IntPtr.Zero)
             {
                 NativeMethods.UnhookWindowsHookEx(_mouseHookHandle);
@@ -571,6 +577,7 @@ public partial class MainWindow : Window
         AnimateGear(_viewModel.IsSettingsPage ? 45 : 0);
         UpdateDropOverlayText();
         UpdateAdminDragTimer();
+        UpdateUserModeBanner();
         UpdatePrimaryDock();
     }
 
@@ -588,6 +595,112 @@ public partial class MainWindow : Window
             ResetDragOverlay();
             _adminDragTimer.Stop();
         }
+    }
+
+    // ------------------------------------------------------------------ standard-user banner
+
+    private void StartUserModeBannerTimer()
+    {
+        if (ProcessInspector.IsAdministrator || _userModeBannerDismissed)
+        {
+            return;
+        }
+
+        _userModeBannerTimer ??= new DispatcherTimer(DispatcherPriority.Background);
+        _userModeBannerTimer.Interval = TimeSpan.FromSeconds(7);
+        _userModeBannerTimer.Tick -= UserModeBannerTimer_Tick;
+        _userModeBannerTimer.Tick += UserModeBannerTimer_Tick;
+        _userModeBannerTimer.Start();
+    }
+
+    private void UserModeBannerTimer_Tick(object? sender, EventArgs e)
+    {
+        _userModeBannerTimer?.Stop();
+        _userModeBannerReady = true;
+        UpdateUserModeBanner();
+    }
+
+    private void UpdateUserModeBanner()
+    {
+        if (!_userModeBannerReady || _userModeBannerDismissed || ProcessInspector.IsAdministrator)
+        {
+            HideUserModeBanner();
+            return;
+        }
+
+        // Settings and Updates are the two pages that stay clear of the notice.
+        if (_viewModel.IsSettingsPage || _viewModel.CurrentPage == AppPage.Updates)
+        {
+            HideUserModeBanner();
+            return;
+        }
+
+        ShowUserModeBanner();
+    }
+
+    private void ShowUserModeBanner()
+    {
+        if (_userModeBannerShown)
+        {
+            return;
+        }
+
+        _userModeBannerShown = true;
+        UserModeBanner.Visibility = Visibility.Visible;
+
+        UserModeBannerSlide.BeginAnimation(
+            TranslateTransform.YProperty,
+            new DoubleAnimation(-64, 0, TimeSpan.FromMilliseconds(320))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            });
+
+        UserModeBanner.BeginAnimation(
+            UIElement.OpacityProperty,
+            new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            });
+    }
+
+    private void HideUserModeBanner()
+    {
+        if (!_userModeBannerShown)
+        {
+            if (UserModeBanner.Visibility != Visibility.Collapsed)
+            {
+                UserModeBanner.Visibility = Visibility.Collapsed;
+            }
+
+            return;
+        }
+
+        _userModeBannerShown = false;
+
+        UserModeBannerSlide.BeginAnimation(
+            TranslateTransform.YProperty,
+            new DoubleAnimation(UserModeBannerSlide.Y, -64, TimeSpan.FromMilliseconds(170))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+            });
+
+        var fade = new DoubleAnimation(UserModeBanner.Opacity, 0, TimeSpan.FromMilliseconds(150));
+        fade.Completed += (_, _) =>
+        {
+            if (!_userModeBannerShown)
+            {
+                UserModeBanner.Visibility = Visibility.Collapsed;
+            }
+        };
+
+        UserModeBanner.BeginAnimation(UIElement.OpacityProperty, fade);
+    }
+
+    private void UserModeBannerDismiss_Click(object sender, RoutedEventArgs e)
+    {
+        _userModeBannerDismissed = true;
+        _userModeBannerTimer?.Stop();
+        HideUserModeBanner();
     }
 
     private void UpdateDropOverlayText()

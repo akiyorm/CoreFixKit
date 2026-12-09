@@ -1313,6 +1313,65 @@
                     <!-- primary bottom dock -->
                     <Grid Grid.Row="0" Visibility="Collapsed" />
 
+                    <!-- Standard-user notice: slides down a few seconds after launch -->
+                    <Border x:Name="UserModeBanner"
+                            Panel.ZIndex="30"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Top"
+                            Margin="12,10,12,0"
+                            Padding="10,7,5,7"
+                            MaxWidth="560"
+                            CornerRadius="10"
+                            Background="#F21C2028"
+                            BorderBrush="#5C4A22"
+                            BorderThickness="1"
+                            Visibility="Collapsed"
+                            Opacity="0"
+                            RenderTransformOrigin="0.5,0">
+                        <Border.RenderTransform>
+                            <TranslateTransform x:Name="UserModeBannerSlide" Y="-64" />
+                        </Border.RenderTransform>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Viewbox Width="15" Height="15" Margin="0,1,8,0" VerticalAlignment="Top">
+                                <Path Data="M12,2 A10,10 0 1 0 12,22 A10,10 0 1 0 12,2 M12,7 V13 M12,16.4 V16.6"
+                                      Stroke="{StaticResource AmberTextBrush}"
+                                      StrokeThickness="1.8"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      Fill="Transparent" />
+                            </Viewbox>
+                            <TextBlock Grid.Column="1"
+                                       Text="Standard user mode: some actions are limited. Restart as administrator for full access."
+                                       FontSize="10"
+                                       LineHeight="14"
+                                       TextWrapping="Wrap"
+                                       VerticalAlignment="Center"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                            <Button Grid.Column="2"
+                                    x:Name="UserModeBannerClose"
+                                    Style="{StaticResource IconButton}"
+                                    Width="18"
+                                    Height="18"
+                                    Margin="6,0,0,0"
+                                    VerticalAlignment="Top"
+                                    ToolTip="Dismiss"
+                                    Click="UserModeBannerDismiss_Click">
+                                <Viewbox Width="7" Height="7">
+                                    <Path Data="M2,2 L8,8 M8,2 L2,8"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1.4"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round" />
+                                </Viewbox>
+                            </Button>
+                        </Grid>
+                    </Border>
+
                     <!-- Drag and drop overlay -->
                     <Border x:Name="DropOverlay"
                             Margin="12"
