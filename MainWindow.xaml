@@ -232,15 +232,16 @@
                 <!-- ============================================================
                      PAGE HOST
                      ============================================================ -->
-                <Grid x:Name="PageHost" Grid.Row="1" ClipToBounds="True" PreviewMouseMove="Window_PreviewMouseMove">
-                    <Canvas x:Name="ParticleLayer" IsHitTestVisible="False" Opacity="0.5" CacheMode="BitmapCache" Panel.ZIndex="0">
+                <Grid x:Name="PageHost" Grid.Row="1" ClipToBounds="True">
+                    <Canvas x:Name="ParticleLayer" Width="1600" Margin="-400,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Stretch" IsHitTestVisible="False" Opacity="0.5" Panel.ZIndex="0">
                         <Canvas.RenderTransform>
                             <TransformGroup>
                                 <TranslateTransform x:Name="ParticleDrift" />
                                 <TranslateTransform x:Name="ParticleSlide" />
-                                <TranslateTransform x:Name="ParticleTranslate" />
+                                <TranslateTransform x:Name="ParticleFlow" />
                             </TransformGroup>
                         </Canvas.RenderTransform>
+                        <!-- Particle specs: baked into one seamless tiled DrawingBrush at startup. -->
                         <Ellipse Width="3" Height="3" Fill="{StaticResource AccentBlueBrush}" Opacity="0.85" Canvas.Left="34" Canvas.Top="92" />
                         <Ellipse Width="2" Height="2" Fill="{StaticResource AccentCyanBrush}" Opacity="0.65" Canvas.Left="392" Canvas.Top="132" />
                         <Ellipse Width="2.5" Height="2.5" Fill="{StaticResource AccentBlueBrush}" Opacity="0.75" Canvas.Left="68" Canvas.Top="376" />
@@ -256,6 +257,11 @@
                         <Ellipse Width="1.5" Height="1.5" Fill="{StaticResource AccentBlueBrush}" Opacity="0.45" Canvas.Left="186" Canvas.Top="582" />
                         <Ellipse Width="2" Height="2" Fill="{StaticResource AccentCyanBrush}" Opacity="0.55" Canvas.Left="422" Canvas.Top="244" />
                         <Ellipse Width="1.5" Height="1.5" Fill="{StaticResource AccentBlueBrush}" Opacity="0.4" Canvas.Left="252" Canvas.Top="64" />
+                        <Ellipse Width="1.5" Height="1.5" Fill="{StaticResource CyanTextBrush}" Opacity="0.4" Canvas.Left="410" Canvas.Top="400" />
+                        <Ellipse Width="2" Height="2" Fill="{StaticResource AccentBlueBrush}" Opacity="0.45" Canvas.Left="98" Canvas.Top="330" />
+                        <Ellipse Width="1.5" Height="1.5" Fill="{StaticResource AccentCyanBrush}" Opacity="0.4" Canvas.Left="286" Canvas.Top="440" />
+                        <Ellipse Width="2" Height="2" Fill="{StaticResource AccentBlueBrush}" Opacity="0.45" Canvas.Left="150" Canvas.Top="128" />
+                        <Ellipse Width="1.5" Height="1.5" Fill="{StaticResource CyanTextBrush}" Opacity="0.35" Canvas.Left="356" Canvas.Top="600" />
                     </Canvas>
 
                     <!-- PAGE 1: HOME ORB -->
@@ -1082,7 +1088,7 @@
                                     </StackPanel>
                                 </Border>
 
-                                <TextBlock Text="CoreFixKit v0.1.5 · SeDebugPrivilege engine · Restart Manager + NT handles"
+                                <TextBlock Text="CoreFixKit v0.2.0 · SeDebugPrivilege engine · Restart Manager + NT handles"
                                            Margin="4,18,4,0"
                                            FontSize="9"
                                            TextWrapping="Wrap"
@@ -1100,14 +1106,20 @@
                                     <Ellipse x:Name="CoreRadarInner" Width="140" Height="140" Stroke="{StaticResource AccentCyanBrush}" StrokeThickness="1.2" StrokeDashArray="32 14" Opacity="0.65" CacheMode="BitmapCache" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><RotateTransform x:Name="CoreRadarInnerRotate" Angle="0" /></Ellipse.RenderTransform></Ellipse>
                                     <Ellipse x:Name="CoreRadarHalo" Width="116" Height="116" Opacity="0.35" CacheMode="BitmapCache" RenderTransformOrigin="0.5,0.5"><Ellipse.Fill><RadialGradientBrush><GradientStop Color="#6638BDF8" Offset="0" /><GradientStop Color="#0038BDF8" Offset="1" /></RadialGradientBrush></Ellipse.Fill><Ellipse.RenderTransform><ScaleTransform x:Name="CoreRadarHaloScale" ScaleX="0.94" ScaleY="0.94" /></Ellipse.RenderTransform></Ellipse>
                                     <Ellipse Width="100" Height="100" Fill="#10141A" Stroke="{StaticResource BorderBrush}" StrokeThickness="1" />
+                                    <Ellipse x:Name="CoreEmblemGlow" Width="92" Height="92" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.14" CacheMode="BitmapCache" RenderTransformOrigin="0.5,0.5">
+                                        <Ellipse.Fill>
+                                            <RadialGradientBrush>
+                                                <GradientStop Color="#7338BDF8" Offset="0" />
+                                                <GradientStop Color="#2E38BDF8" Offset="0.55" />
+                                                <GradientStop Color="#0038BDF8" Offset="1" />
+                                            </RadialGradientBrush>
+                                        </Ellipse.Fill>
+                                        <Ellipse.RenderTransform>
+                                            <ScaleTransform x:Name="CoreEmblemGlowScale" ScaleX="1" ScaleY="1" />
+                                        </Ellipse.RenderTransform>
+                                    </Ellipse>
                                     <Viewbox Width="62" Height="62" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                        <Grid Width="64" Height="64" RenderTransformOrigin="0.5,0.5">
-                                            <Grid.RenderTransform>
-                                                <TransformGroup>
-                                                    <ScaleTransform x:Name="CoreEmblemScale" ScaleX="1" ScaleY="1" />
-                                                    <TranslateTransform x:Name="CoreEmblemFloat" />
-                                                </TransformGroup>
-                                            </Grid.RenderTransform>
+                                        <Grid Width="64" Height="64">
                                             <!-- Layered core emblem: stack of modules / assemblies -->
                                             <Path Data="M32,6 L58,20 L32,34 L6,20 Z"
                                                   Stroke="{StaticResource AccentBlueBrush}"
@@ -1122,7 +1134,6 @@
                                             </Path>
                                             <!-- Inner core diamond detail -->
                                             <Path Data="M32,13 L46,20 L32,27 L18,20 Z"
-                                                  x:Name="CoreEmblemInner"
                                                   Stroke="{StaticResource AccentCyanBrush}"
                                                   StrokeThickness="1.2"
                                                   StrokeLineJoin="Round"
@@ -1145,16 +1156,12 @@
                                                   StrokeEndLineCap="Round"
                                                   Fill="Transparent"
                                                   Opacity="0.38" />
-                                            <!-- Center glow dot -->
+                                            <!-- Center core dot -->
                                             <Ellipse Width="7" Height="7"
                                                      x:Name="CoreEmblemDot"
                                                      HorizontalAlignment="Left" VerticalAlignment="Top"
                                                      Margin="28.5,16.5,0,0"
-                                                     Fill="{StaticResource AccentCyanBrush}">
-                                                <Ellipse.Effect>
-                                                    <DropShadowEffect BlurRadius="6" ShadowDepth="0" Color="#38BDF8" Opacity="0.7" />
-                                                </Ellipse.Effect>
-                                            </Ellipse>
+                                                     Fill="{StaticResource AccentCyanBrush}" />
                                         </Grid>
                                     </Viewbox>
                                 </Grid>
@@ -1253,7 +1260,7 @@
                                                 <Viewbox Width="15" Height="15" Margin="0,0,7,0"><Path Data="M17.65,6.35 C16.2,4.9 14.21,4 12,4 C7.58,4 4,7.58 4,12 C4,16.42 7.58,20 12,20 C15.73,20 18.84,17.45 19.73,14 L17.65,14 C16.83,16.33 14.61,18 12,18 C8.69,18 6,15.31 6,12 C6,8.69 8.69,6 12,6 C13.66,6 15.14,6.69 16.22,7.78 L13,11 L20,11 L20,4 Z" Fill="{StaticResource TextSecondaryBrush}" /></Viewbox>
                                                 <TextBlock Text="Updates" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
                                             </StackPanel>
-                                            <TextBlock Text="Version 0.1.5" Margin="0,9,0,0" FontSize="13" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
+                                            <TextBlock Text="Version 0.2.0" Margin="0,9,0,0" FontSize="13" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
                                             <TextBlock Text="{Binding UpdateStatusText}" Margin="0,3,0,0" FontSize="10.5" Foreground="{StaticResource AccentBlueBrush}" TextWrapping="Wrap" />
                                             <TextBlock Text="CoreFixKit checks GitHub Releases for new versions." Margin="0,5,0,0" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" />
                                         </StackPanel>
@@ -1265,7 +1272,7 @@
                                         </StackPanel>
                                     </Grid>
                                 </Border>
-                                <Border Style="{StaticResource Card}" Margin="0,10,0,0" Padding="12"><StackPanel><TextBlock Text="WHAT'S NEW / ABOUT" Style="{StaticResource GroupHeading}" Margin="0,0,0,6" /><TextBlock Text="CoreFixKit v0.1.5 combines CoreFixLib native PE diagnostics, runtime repair guidance and the DeleteFix lock/process inspector." TextWrapping="Wrap" FontSize="11.5" LineHeight="16" Foreground="{StaticResource TextSecondaryBrush}" /></StackPanel></Border>
+                                <Border Style="{StaticResource Card}" Margin="0,10,0,0" Padding="12"><StackPanel><TextBlock Text="WHAT'S NEW / ABOUT" Style="{StaticResource GroupHeading}" Margin="0,0,0,6" /><TextBlock Text="CoreFixKit v0.2.0 combines CoreFixLib native PE diagnostics, runtime repair guidance and the DeleteFix lock/process inspector." TextWrapping="Wrap" FontSize="11.5" LineHeight="16" Foreground="{StaticResource TextSecondaryBrush}" /></StackPanel></Border>
                             </StackPanel>
                         </ScrollViewer>
                     </Grid>

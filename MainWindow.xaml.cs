@@ -48,6 +48,9 @@ public partial class MainWindow : Window
     private Storyboard? _coreEmblemIdle;
     private Storyboard? _particleAmbient;
 
+    private const double ParticlePeriod = 480d;
+    private const double ParticleFlowSeconds = 110d;
+
     private CancellationTokenSource? _scanCts;
     private bool _initialized;
     private bool _navigating;
@@ -94,6 +97,8 @@ public partial class MainWindow : Window
         StartCoreRadar();
         _coreEmblemIdle.Begin(this, true);
         _particleAmbient.Begin(this, true);
+        BuildParticleBrush();
+        StartParticleFlow(0, 1);
         _adminDragTimer.Tick += AdminDragTimer_Tick;
 
         UpdatePrimaryDock();
@@ -324,7 +329,7 @@ public partial class MainWindow : Window
                 bool forward = (int)page > (int)_viewModel.CurrentPage;
                 double direction = forward ? 1 : -1;
 
-                SlideParticles(direction);
+                AnimateParticles(direction);
 
                 newPage.Visibility = Visibility.Visible;
                 newPage.BeginAnimation(UIElement.OpacityProperty, null);
@@ -381,31 +386,143 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Gives the ambient particle field a short directional "whoosh": particles
-    /// glide towards the destination page, then settle back like a soft motion blur.
+    /// Converts the declared particle ellipses into a single tiled DrawingBrush.
+    /// A repeating vector brush is cheaper than dozens of live elements and
+    /// wraps seamlessly at the tile period.
     /// </summary>
-    private void SlideParticles(double direction)
+    private void BuildParticleBrush()
     {
-        if (ParticleSlide is null)
+        if (ParticleLayer is null)
         {
             return;
         }
 
-        var slide = new DoubleAnimationUsingKeyFrames
+        var group = new DrawingGroup();
+        var particles = new List<System.Windows.Shapes.Ellipse>();
+
+        foreach (UIElement child in ParticleLayer.Children)
         {
-            Duration = TimeSpan.FromMilliseconds(900),
-            FillBehavior = FillBehavior.Stop
+            if (child is System.Windows.Shapes.Ellipse particle)
+            {
+                particles.Add(particle);
+            }
+        }
+
+        foreach (System.Windows.Shapes.Ellipse particle in particles)
+        {
+            if (particle.Fill is not SolidColorBrush fill)
+            {
+                continue;
+            }
+
+            double left = Canvas.GetLeft(particle);
+            double top = Canvas.GetTop(particle);
+
+            if (double.IsNaN(left) || double.IsNaN(top))
+            {
+                continue;
+            }
+
+            double radiusX = particle.Width / 2d;
+            double radiusY = particle.Height / 2d;
+            Color color = fill.Color;
+            byte alpha = (byte)Math.Round(color.A * particle.Opacity);
+
+            var brush = new SolidColorBrush(Color.FromArgb(alpha, color.R, color.G, color.B));
+            brush.Freeze();
+
+            var geometry = new EllipseGeometry(
+                new Point(left + radiusX, top + radiusY),
+                radiusX,
+                radiusY);
+            geometry.Freeze();
+
+            var drawing = new GeometryDrawing(brush, null, geometry);
+            drawing.Freeze();
+            group.Children.Add(drawing);
+        }
+
+        ParticleLayer.Children.Clear();
+
+        var tile = new DrawingBrush(group)
+        {
+            TileMode = TileMode.Tile,
+            Viewbox = new Rect(0, 0, ParticlePeriod, 900),
+            ViewboxUnits = BrushMappingMode.Absolute,
+            Viewport = new Rect(0, 0, ParticlePeriod, 900),
+            ViewportUnits = BrushMappingMode.Absolute,
+            Stretch = Stretch.Fill
         };
 
-        slide.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-        slide.KeyFrames.Add(new EasingDoubleKeyFrame(
-            direction * 22,
-            KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(190)),
-            new CubicEase { EasingMode = EasingMode.EaseOut }));
-        slide.KeyFrames.Add(new EasingDoubleKeyFrame(
-            0,
-            KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(900)),
-            new SineEase { EasingMode = EasingMode.EaseInOut }));
+        tile.Freeze();
+        ParticleLayer.Background = tile;
+    }
+
+    /// <summary>
+    /// Continuous, seamless particle drift in the last navigation direction.
+    /// The duplicated wraps make the modulo reset invisible.
+    /// </summary>
+    private void StartParticleFlow(double fromPhase, double direction)
+    {
+        if (ParticleFlow is null)
+        {
+            return;
+        }
+
+        var flow = new DoubleAnimation
+        {
+            From = fromPhase,
+            To = fromPhase + direction * ParticlePeriod,
+            Duration = TimeSpan.FromSeconds(ParticleFlowSeconds),
+            RepeatBehavior = RepeatBehavior.Forever
+        };
+
+        ParticleFlow.BeginAnimation(TranslateTransform.XProperty, flow, HandoffBehavior.SnapshotAndReplace);
+    }
+
+    /// <summary>
+    /// Strong directional whoosh on page changes. The whoosh offset is folded
+    /// into the looping flow so the particles keep moving in that direction
+    /// instead of bouncing back.
+    /// </summary>
+    private void AnimateParticles(double direction)
+    {
+        if (ParticleSlide is null || ParticleFlow is null)
+        {
+            return;
+        }
+
+        double carry = ParticleSlide.X;
+        double phase = ParticleFlow.X + carry;
+
+        if (double.IsNaN(phase))
+        {
+            phase = 0;
+        }
+
+        phase %= ParticlePeriod;
+
+        if (phase > ParticlePeriod / 2d)
+        {
+            phase -= ParticlePeriod;
+        }
+        else if (phase < -ParticlePeriod / 2d)
+        {
+            phase += ParticlePeriod;
+        }
+
+        ParticleSlide.BeginAnimation(TranslateTransform.XProperty, null);
+        ParticleSlide.X = 0;
+
+        StartParticleFlow(phase, direction);
+
+        var slide = new DoubleAnimation(
+            direction * 98,
+            TimeSpan.FromMilliseconds(260))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.HoldEnd
+        };
 
         ParticleSlide.BeginAnimation(TranslateTransform.XProperty, slide, HandoffBehavior.SnapshotAndReplace);
     }
@@ -667,20 +784,6 @@ public partial class MainWindow : Window
     }
 
     private void Window_MouseLeave(object sender, MouseEventArgs e) => ResetDragOverlay();
-
-    private void Window_PreviewMouseMove(object sender, MouseEventArgs e)
-    {
-        if (ParticleTranslate is null)
-        {
-            return;
-        }
-
-        Point point = e.GetPosition(PageHost);
-        double x = (point.X - PageHost.ActualWidth / 2d) * 0.018;
-        double y = (point.Y - PageHost.ActualHeight / 2d) * 0.018;
-        ParticleTranslate.X = Math.Clamp(x, -6d, 6d);
-        ParticleTranslate.Y = Math.Clamp(y, -6d, 6d);
-    }
 
     private void Window_Deactivated(object? sender, EventArgs e) => ResetDragOverlay();
 
