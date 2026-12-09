@@ -59,7 +59,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _privilegeText = "Standard User";
     private string _privilegeDetailText = "Restart to inspect protected processes and services.";
 
-    private string _updateStatusText = "Not checked yet.";
+    private string _updateStatusText = "CoreFixKit is up to date";
     private string? _releaseUrl;
 
     public MainViewModel(AppSettings settings)

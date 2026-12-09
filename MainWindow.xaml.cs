@@ -45,6 +45,7 @@ public partial class MainWindow : Window
     private bool _navigating;
     private int _toastVersion;
     private DependencyAuditResult? _coreResult;
+    private AppPage _previousPrimaryPage = AppPage.CoreFixLib;
 
     public MainWindow()
     {
@@ -303,7 +304,12 @@ public partial class MainWindow : Window
             BackButton.Visibility = Visibility.Collapsed;
         }
 
-        GearButton.Visibility = _viewModel.IsSettingsPage ? Visibility.Collapsed : Visibility.Visible;
+        BackButton.Visibility = Visibility.Collapsed;
+        GearButton.Visibility = Visibility.Visible;
+        GearButton.Foreground = _viewModel.IsSettingsPage
+            ? (Brush)FindResource("AccentBlueBrush")
+            : (Brush)FindResource("TextSecondaryBrush");
+        AnimateGear(_viewModel.IsSettingsPage ? 45 : 0);
         UpdatePrimaryDock();
     }
 
@@ -325,7 +331,28 @@ public partial class MainWindow : Window
 
     private async void Gear_Click(object sender, RoutedEventArgs e)
     {
-        await NavigateAsync(_viewModel.IsSettingsPage ? AppPage.Home : AppPage.Settings);
+        if (_viewModel.IsSettingsPage)
+        {
+            await NavigateAsync(_previousPrimaryPage);
+            return;
+        }
+
+        _previousPrimaryPage = _viewModel.CurrentPage switch
+        {
+            AppPage.Results or AppPage.Inspector or AppPage.Home => AppPage.Home,
+            AppPage.Updates => AppPage.Updates,
+            _ => AppPage.CoreFixLib
+        };
+        await NavigateAsync(AppPage.Settings);
+    }
+
+    private void AnimateGear(double angle)
+    {
+        var animation = new DoubleAnimation(angle, TimeSpan.FromMilliseconds(180))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        GearRotate.BeginAnimation(RotateTransform.AngleProperty, animation);
     }
 
     // ------------------------------------------------------------------ target selection
@@ -1333,10 +1360,19 @@ public partial class MainWindow : Window
     {
         bool delete = _viewModel.CurrentPage is AppPage.Home or AppPage.Results or AppPage.Inspector;
         bool core = _viewModel.CurrentPage == AppPage.CoreFixLib;
+        bool updates = _viewModel.CurrentPage == AppPage.Updates;
 
-        DeleteFixTabButton.Style = (Style)FindResource(delete ? "PrimaryButton" : "GhostButton");
-        CoreFixTabButton.Style = (Style)FindResource(core ? "PrimaryButton" : "GhostButton");
-        UpdatesTabButton.Style = (Style)FindResource(_viewModel.CurrentPage == AppPage.Updates ? "PrimaryButton" : "GhostButton");
+        SetDockState(DeleteFixTabButton, DeleteFixIndicator, delete);
+        SetDockState(CoreFixTabButton, CoreFixIndicator, core);
+        SetDockState(UpdatesTabButton, UpdatesIndicator, updates);
+    }
+
+    private void SetDockState(Button button, Border indicator, bool active)
+    {
+        button.Foreground = (Brush)FindResource(active ? "AccentBlueBrush" : "TextSecondaryBrush");
+        button.Background = active ? HexBrush("#122330") : Brushes.Transparent;
+        button.BorderBrush = active ? HexBrush("#1E3A52") : Brushes.Transparent;
+        indicator.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async void CoreBrowseFile_Click(object sender, RoutedEventArgs e)
