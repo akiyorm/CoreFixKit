@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows.Media;
@@ -105,21 +105,22 @@ public sealed class RuntimePackage
 
     public string DisplayName(PeArchitecture architecture)
     {
-        string arch = architecture == PeArchitecture.X86 ? "x86" : "x64";
+        string arch = architecture switch { PeArchitecture.X86 => "x86", PeArchitecture.X64 => "x64", PeArchitecture.Arm64 => "ARM64", _ => "unknown" };
         return FamilyName + " (" + arch + ")";
     }
 
     public string? WingetId(PeArchitecture architecture)
-        => architecture == PeArchitecture.X86 ? WingetIdX86 : WingetIdX64;
+        => architecture switch { PeArchitecture.X86 => WingetIdX86, PeArchitecture.X64 => WingetIdX64, _ => null };
 
     public string? DownloadUrl(PeArchitecture architecture)
-        => architecture == PeArchitecture.X86 ? DownloadUrlX86 : DownloadUrlX64;
+        => architecture switch { PeArchitecture.X86 => DownloadUrlX86, PeArchitecture.X64 => DownloadUrlX64, _ => null };
 
     public string? DirectDownloadUrl(PeArchitecture architecture)
-        => architecture == PeArchitecture.X86 ? DirectDownloadUrlX86 : DirectDownloadUrlX64;
+        => architecture switch { PeArchitecture.X86 => DirectDownloadUrlX86, PeArchitecture.X64 => DirectDownloadUrlX64, _ => null };
 
     public string? InstallerFileName(PeArchitecture architecture)
     {
+        if (architecture is not (PeArchitecture.X86 or PeArchitecture.X64)) return null;
         string? explicitName = architecture == PeArchitecture.X86
             ? InstallerFileNameX86
             : InstallerFileNameX64;
@@ -199,6 +200,8 @@ public sealed class DependencyFinding : INotifyPropertyChanged
 
     public string? Guidance { get; set; }
 
+    public bool IsResolutionUnverified { get; set; }
+
     public bool IsLocalFile { get; set; }
 
     /// <summary>
@@ -243,11 +246,11 @@ public sealed class DependencyFinding : INotifyPropertyChanged
 
     public bool CanInstallRuntime =>
         (Status == DependencyStatus.Missing || AlsoNeedsRuntimeRepair) &&
-        Runtime?.SupportsSilentInstall == true;
+        Runtime?.SupportsSilentInstall == true && !string.IsNullOrWhiteSpace(Runtime.DirectDownloadUrl(ExpectedArchitecture));
 
     public bool CanOpenDownloadPage =>
         (Status == DependencyStatus.Missing || AlsoNeedsRuntimeRepair) &&
-        Runtime?.SupportsSilentInstall != true &&
+        !CanInstallRuntime &&
         !string.IsNullOrWhiteSpace(Runtime?.InfoOrManualUrl);
 
     /// <summary>Label reflects the privilege level: the action itself only proceeds elevated.</summary>
@@ -306,13 +309,13 @@ public sealed class DependencyFinding : INotifyPropertyChanged
 
     public HashSet<string> RequiredBy { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-    public bool HasProblem => Status is
+    public bool HasProblem => IsResolutionUnverified || Status is
         DependencyStatus.Missing or
         DependencyStatus.ArchitectureMismatch or
         DependencyStatus.CorruptedImage or
         DependencyStatus.IncompatibleDll;
 
-    public bool CanQuarantine => IsLocalFile &&
+    public bool CanQuarantine => !IsResolutionUnverified && IsLocalFile &&
         Status is DependencyStatus.ArchitectureMismatch
             or DependencyStatus.CorruptedImage
             or DependencyStatus.IncompatibleDll;
@@ -326,7 +329,7 @@ public sealed class DependencyFinding : INotifyPropertyChanged
 
     public bool HasRuntime => Runtime is not null;
 
-    public string StatusText => Status switch
+    public string StatusText => IsResolutionUnverified ? "UNVERIFIED" : Status switch
     {
         DependencyStatus.Missing => "MISSING",
         DependencyStatus.ArchitectureMismatch => "ARCH MISMATCH",
@@ -338,7 +341,7 @@ public sealed class DependencyFinding : INotifyPropertyChanged
         _ => "SYSTEM"
     };
 
-    public string StatusTitle => Status switch
+    public string StatusTitle => IsResolutionUnverified ? "Static resolution is incomplete" : Status switch
     {
         DependencyStatus.Missing => "Required DLL is missing",
         DependencyStatus.ArchitectureMismatch => "Architecture mismatch · causes 0xc000007b",
@@ -350,7 +353,7 @@ public sealed class DependencyFinding : INotifyPropertyChanged
         _ => "Resolved by Windows"
     };
 
-    public Brush StatusBrush => Status switch
+    public Brush StatusBrush => IsResolutionUnverified ? AmberBrush : Status switch
     {
         DependencyStatus.Missing => AmberBrush,
         DependencyStatus.ArchitectureMismatch => RoseBrush,
@@ -373,6 +376,7 @@ public sealed class DependencyFinding : INotifyPropertyChanged
 
     private string BuildDetailText()
     {
+        if (IsResolutionUnverified) return Guidance ?? "The loader mapping could not be verified on this host.";
         if (Status == DependencyStatus.ArchitectureMismatch)
         {
             return "Expected: " + ArchitectureText(ExpectedArchitecture) +
@@ -582,9 +586,7 @@ public sealed class LaunchMonitorResult
 
     public List<string> LoadedModules { get; } = new();
 
-    public string ExitCodeText => NtStatusCode is null
-        ? "—"
-        : "0x" + NtStatusCode.Value.ToString("X8");
+    public string ExitCodeText => ExitCode is int code ? "0x" + unchecked((uint)code).ToString("X8") : "—";
 
     public string DurationText => Duration.TotalSeconds.ToString("0.0") + " s";
 }

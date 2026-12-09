@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Runtime.InteropServices;
 using WhyCantIDelete.Interop;
 using WhyCantIDelete.Models;
@@ -35,6 +35,8 @@ public static class FileOperations
     private const ushort FOF_NOCONFIRMATION = 0x0010;
     private const ushort FOF_NOERRORUI = 0x0400;
     private const ushort FOF_SILENT = 0x0004;
+    private const ushort FOF_NORECURSION = 0x1000;
+    private const ushort FOF_NO_CONNECTED_ELEMENTS = 0x2000;
 
     public static bool IsSharingViolation(Exception ex)
     {
@@ -86,34 +88,36 @@ public static class FileOperations
                 };
             }
 
+            int recycled = 0;
             try
             {
-                // Silent, no UI recycle operation. Double-null terminated pFrom.
-                string from = Path.GetFullPath(path) + "\0\0";
-                var op = new SHFILEOPSTRUCTW
+                using var scope = DeleteFixDeletionScope.Open(path);
+                foreach (string item in scope.Items)
                 {
-                    wFunc = FO_DELETE,
-                    pFrom = from,
-                    fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT)
-                };
-
-                int result = SHFileOperationW(ref op);
-                if (result == 0 && !op.fAnyOperationsAborted && !PathExists(path))
-                {
-                    return OperationOutcome.Ok($"Moved to the Recycle Bin: {path}");
+                    // The parent stays pinned while the shell processes this one entry.
+                    // Never delegate recursive walking or connected-file expansion to the shell.
+                    scope.PrepareShellItem(item);
+                    var op = new SHFILEOPSTRUCTW
+                    {
+                        wFunc = FO_DELETE,
+                        pFrom = item + "\0\0",
+                        fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI |
+                                          FOF_SILENT | FOF_NORECURSION | FOF_NO_CONNECTED_ELEMENTS)
+                    };
+                    int result = SHFileOperationW(ref op);
+                    if (result != 0 || op.fAnyOperationsAborted || PathExists(item))
+                    {
+                        return OperationOutcome.Fail(
+                            $"Recycled {recycled} item(s); could not recycle {item} (shell result {result}).", recycled);
+                    }
+                    recycled++;
                 }
-
-                // Fallback to direct permanent-style delete attempt is not recycle; report failure so escalation can run.
-                if (result != 0 || op.fAnyOperationsAborted || PathExists(path))
-                {
-                    return OperationOutcome.Fail($"Could not move the target to the Recycle Bin silently (shell result {result}).");
-                }
-
-                return OperationOutcome.Ok($"Moved to the Recycle Bin: {path}");
+                return ActionLog.WithRecordResult(OperationOutcome.Ok($"Moved {recycled} item(s) to the Recycle Bin: {path}", recycled),
+                    RecordDelete(path, "Moved verified items to the Recycle Bin individually."));
             }
             catch (Exception ex)
             {
-                return OperationOutcome.Fail($"Could not move the target to the Recycle Bin: {ex.Message}");
+                return OperationOutcome.Fail($"Recycled {recycled} item(s); could not complete recycling: {ex.Message}", recycled);
             }
         });
     }
@@ -147,20 +151,18 @@ public static class FileOperations
         {
             try
             {
-                ClearRestrictiveAttributes(path);
-
-                if (Directory.Exists(path))
+                using (var scope = DeleteFixDeletionScope.Open(path))
                 {
-                    DeleteDirectoryBottomUp(path);
-                }
-                else
-                {
-                    File.Delete(path);
+                    foreach (string item in scope.Items)
+                    {
+                        scope.DeleteItem(item);
+                    }
                 }
 
                 if (!PathExists(path))
                 {
-                    return OperationOutcome.Ok($"Permanently deleted: {path}");
+                    return ActionLog.WithRecordResult(OperationOutcome.Ok($"Permanently deleted: {path}"),
+                        RecordDelete(path, "Permanently deleted; this action cannot be reversed."));
                 }
             }
             catch (Exception ex)
@@ -180,7 +182,8 @@ public static class FileOperations
 
         if (!PathExists(path))
         {
-            return OperationOutcome.Ok($"Permanently deleted: {path}");
+            return ActionLog.WithRecordResult(OperationOutcome.Ok($"Permanently deleted: {path}"),
+                RecordDelete(path, "Permanently deleted; this action cannot be reversed."));
         }
 
         if (last is not null)
@@ -199,33 +202,6 @@ public static class FileOperations
         }
 
         return OperationOutcome.Fail("Permanent delete failed for an unknown reason.");
-    }
-
-    private static void DeleteDirectoryBottomUp(string path)
-    {
-        // Delete files first, then subdirectories deepest-first.
-        var options = new EnumerationOptions
-        {
-            RecurseSubdirectories = true,
-            IgnoreInaccessible = false,
-            ReturnSpecialDirectories = false,
-            AttributesToSkip = 0
-        };
-
-        foreach (string file in Directory.EnumerateFiles(path, "*", options))
-        {
-            try { File.SetAttributes(file, FileAttributes.Normal); } catch { }
-            File.Delete(file);
-        }
-
-        foreach (string dir in Directory.EnumerateDirectories(path, "*", options).OrderByDescending(d => d.Length))
-        {
-            try { File.SetAttributes(dir, FileAttributes.Normal); } catch { }
-            Directory.Delete(dir, false);
-        }
-
-        try { File.SetAttributes(path, FileAttributes.Normal); } catch { }
-        Directory.Delete(path, false);
     }
 
     public static Task<OperationOutcome> MoveOrRenameAsync(string sourcePath, string destinationPath)
@@ -305,17 +281,45 @@ public static class FileOperations
                 }
                 else
                 {
-                    if (sourceIsDirectory)
+                    string stage = Path.Combine(parent!, ".corefix-move-" + Guid.NewGuid().ToString("N"));
+                    bool published = false;
+                    try
                     {
-                        CopyDirectoryRecursive(source, destination);
-                        ClearRestrictiveAttributes(source);
-                        Directory.Delete(source, recursive: true);
+                        using var scope = DeleteFixDeletionScope.Open(source);
+                        var hashes = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+                        foreach (string item in scope.Items.Reverse())
+                        {
+                            string target = sourceIsDirectory
+                                ? Path.Combine(stage, Path.GetRelativePath(source, item)) : stage;
+                            if (Directory.Exists(item)) Directory.CreateDirectory(target);
+                            else hashes[item] = CopyStableFile(item, target);
+                        }
+                        // Publish only the completed snapshot, then remove only its recorded items.
+                        if (sourceIsDirectory) Directory.Move(stage, destination);
+                        else File.Move(stage, destination);
+                        published = true;
+                        int removed = 0;
+                        var cleanupErrors = new List<string>();
+                        foreach (string item in scope.Items)
+                        {
+                            try { scope.DeleteItem(item, hashes.GetValueOrDefault(item)); removed++; }
+                            catch (Exception ex) { cleanupErrors.Add(item + ": " + ex.Message); }
+                        }
+                        if (cleanupErrors.Count > 0)
+                        {
+                            var partial = OperationOutcome.Fail("Copy completed at " + destination +
+                                "; source cleanup is incomplete. Changed or new source content was preserved.", removed);
+                            partial.Details.AddRange(cleanupErrors);
+                            return partial;
+                        }
                     }
-                    else
+                    finally
                     {
-                        File.Copy(source, destination, overwrite: false);
-                        ClearRestrictiveAttributes(source);
-                        File.Delete(source);
+                        if (!published)
+                        {
+                            // Only this operation's unique staging target is eligible for cleanup.
+                            if (PathExists(stage)) ForceDeletePermanentCore(stage);
+                        }
                     }
                 }
 
@@ -360,82 +364,38 @@ public static class FileOperations
         int scheduled = 0;
         int failed = 0;
 
-        if (File.Exists(path))
+        try
         {
-            if (ScheduleSingle(path, details))
+            using var scope = DeleteFixDeletionScope.Open(path);
+            foreach (string item in scope.Items)
             {
-                scheduled++;
-            }
-            else
-            {
-                failed++;
+                if (ScheduleSingle(item, details)) scheduled++;
+                else failed++;
             }
         }
-        else
+        catch (Exception ex)
         {
-            var files = new List<string>();
-            var directories = new List<string>();
-
-            try
+            failed++;
+            details.Add("Scope validation or enumeration failed: " + ex.Message);
+            if (scheduled == 0)
             {
-                var options = new EnumerationOptions
-                {
-                    RecurseSubdirectories = true,
-                    IgnoreInaccessible = true,
-                    ReturnSpecialDirectories = false,
-                    AttributesToSkip = 0
-                };
-
-                files.AddRange(Directory.EnumerateFiles(path, "*", options));
-                directories.AddRange(Directory.EnumerateDirectories(path, "*", options));
-            }
-            catch (Exception ex)
-            {
-                details.Add("Directory enumeration failed: " + ex.Message);
-            }
-
-            foreach (string file in files)
-            {
-                if (ScheduleSingle(file, details))
-                {
-                    scheduled++;
-                }
-                else
-                {
-                    failed++;
-                }
-            }
-
-            foreach (string directory in directories.OrderByDescending(d => d.Length))
-            {
-                if (ScheduleSingle(directory, details))
-                {
-                    scheduled++;
-                }
-                else
-                {
-                    failed++;
-                }
-            }
-
-            if (ScheduleSingle(path, details))
-            {
-                scheduled++;
-            }
-            else
-            {
-                failed++;
+                return OperationOutcome.Fail("Deletion scheduling blocked: " + ex.Message, 0);
             }
         }
 
         if (failed == 0)
         {
+            bool recorded = ActionLog.Default.Record(
+                ActionKinds.ScheduledDelete,
+                path,
+                $"Scheduled {scheduled} item(s) for deletion on the next Windows reboot.");
+
             var success = OperationOutcome.Ok(
                 $"Scheduled {scheduled} item(s) for deletion on the next Windows reboot.",
                 scheduled);
 
             success.Details.AddRange(details);
-            return success;
+            return ActionLog.WithRecordResult(success, recorded);
         }
 
         var outcome = OperationOutcome.Fail(
@@ -447,109 +407,23 @@ public static class FileOperations
         return outcome;
     }
 
+    private static bool RecordDelete(string path, string detail)
+        => ActionLog.Default.Record(ActionKinds.Delete, path, detail);
+
     /// <summary>
     /// Recursively removes ReadOnly, Hidden and System flags. Returns the number of items whose
     /// attributes were changed.
     /// </summary>
     public static int ClearRestrictiveAttributes(string path)
     {
+        if (CriticalProcessGuard.IsProtectedSystemPath(path)) return 0;
+        using var scope = DeleteFixDeletionScope.Open(path);
         int changed = 0;
-
-        try
+        foreach (string item in scope.Items)
         {
-            if (File.Exists(path))
-            {
-                return ResetAttributes(path) ? 1 : 0;
-            }
-
-            if (!Directory.Exists(path))
-            {
-                return 0;
-            }
-
-            var options = new EnumerationOptions
-            {
-                RecurseSubdirectories = true,
-                IgnoreInaccessible = true,
-                ReturnSpecialDirectories = false,
-                AttributesToSkip = 0
-            };
-
-            var files = new List<string>();
-            var directories = new List<string>();
-
-            try
-            {
-                files.AddRange(Directory.EnumerateFiles(path, "*", options));
-                directories.AddRange(Directory.EnumerateDirectories(path, "*", options));
-            }
-            catch
-            {
-                // Continue with whatever was enumerated; deletion will report remaining errors.
-            }
-
-            foreach (string file in files)
-            {
-                if (ResetAttributes(file))
-                {
-                    changed++;
-                }
-            }
-
-            foreach (string directory in directories.OrderByDescending(d => d.Length))
-            {
-                if (ResetAttributes(directory))
-                {
-                    changed++;
-                }
-            }
-
-            if (ResetAttributes(path))
-            {
-                changed++;
-            }
+            if (scope.ResetItemAttributes(item)) changed++;
         }
-        catch
-        {
-            // Attribute cleanup is best effort; callers surface the real deletion error.
-        }
-
         return changed;
-    }
-
-    private static bool ResetAttributes(string path)
-    {
-        try
-        {
-            FileAttributes attributes = File.GetAttributes(path);
-
-            if (attributes == FileAttributes.Normal)
-            {
-                return false;
-            }
-
-            // Directories need Directory flag preserved, otherwise they turn into files.
-            FileAttributes cleaned = attributes &
-                                     ~(FileAttributes.ReadOnly | FileAttributes.Hidden |
-                                       FileAttributes.System | FileAttributes.Temporary);
-
-            if ((attributes & FileAttributes.Directory) == 0 && cleaned == 0)
-            {
-                cleaned = FileAttributes.Normal;
-            }
-
-            if (cleaned != attributes)
-            {
-                File.SetAttributes(path, cleaned);
-                return true;
-            }
-        }
-        catch
-        {
-            // Ignore individual failures; recursive delete reports the actionable error.
-        }
-
-        return false;
     }
 
     private static bool ScheduleSingle(string path, List<string> details)
@@ -573,23 +447,38 @@ public static class FileOperations
         }
     }
 
-    private static void CopyDirectoryRecursive(string source, string destination)
+    private static byte[] CopyStableFile(string source, string destination)
     {
-        Directory.CreateDirectory(destination);
-
-        foreach (string file in Directory.EnumerateFiles(source))
-        {
-            string target = Path.Combine(destination, Path.GetFileName(file));
-            File.Copy(file, target, overwrite: false);
-        }
-
-        foreach (string directory in Directory.EnumerateDirectories(source))
-        {
-            string target = Path.Combine(destination, Path.GetFileName(directory));
-            CopyDirectoryRecursive(directory, target);
-        }
+        using var handle = NativeMethods.CreateFileW(source, NativeMethods.GENERIC_READ,
+            NativeMethods.FILE_SHARE_READ, IntPtr.Zero, NativeMethods.OPEN_EXISTING,
+            0x00200000 /* FILE_FLAG_OPEN_REPARSE_POINT */, IntPtr.Zero);
+        if (handle.IsInvalid) throw new IOException("Cannot open a stable source: " + source);
+        // The containing directories are pinned by the scope; reject a file link as well.
+        if ((File.GetAttributes(source) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Copy blocked at a reparse point: " + source);
+        using var input = new FileStream(handle, FileAccess.Read);
+        using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        byte[] hash = System.Security.Cryptography.SHA256.HashData(input);
+        input.Position = 0;
+        input.CopyTo(output);
+        output.Flush(true);
+        if (output.Length != input.Length) throw new IOException("The staged copy has an unexpected length.");
+        return hash;
     }
 
     private static bool PathExists(string path)
-        => File.Exists(path) || Directory.Exists(path);
+    {
+        try
+        {
+            File.GetAttributes(path);
+            return true;
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+        catch
+        {
+            // An inaccessible target still needs verification, rather than an "already gone" result.
+            return true;
+        }
+    }
 }

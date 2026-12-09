@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -39,8 +39,11 @@ public sealed class HandleCloser
             return OperationOutcome.Fail("No safe, non-protected process was selected for process-tree termination.");
         }
 
-        return await ProcessTreeService.KillProcessTreeAsync(list.Select(p => p.ProcessId), targetPath).ConfigureAwait(false);
+        return await ProcessTreeService.KillProcessTreeAsync(ProcessTreeService.PrepareTermination(list)).ConfigureAwait(false);
     }
+
+    public Task<OperationOutcome> TerminateProcessTreeAsync(ProcessTreeService.TerminationPlan plan)
+        => ProcessTreeService.KillProcessTreeAsync(plan);
 
     public async Task<OperationOutcome> TerminateAllProcessesAsync(IEnumerable<LockedProcessInfo> processes)
     {
@@ -145,7 +148,16 @@ public sealed class HandleCloser
             return identityError;
         }
 
-        return WindowsServiceManager.StopService(service.Name);
+        try
+        {
+            using var host = VerifiedProcess.Open(info.ProcessId, info.StartTimeUtc!.Value.ToFileTimeUtc(),
+                0, serviceHostQuery: true);
+            return WindowsServiceManager.StopService(service.Name, info.ProcessId);
+        }
+        catch (Exception ex)
+        {
+            return OperationOutcome.Fail("Service host verification failed: " + ex.Message);
+        }
     }
 
     private static OperationOutcome CloseSpecificHandles(LockedProcessInfo info)
@@ -189,22 +201,18 @@ public sealed class HandleCloser
             return identityError;
         }
 
-        IntPtr processHandle = NativeMethods.OpenProcess(
-            NativeMethods.PROCESS_DUP_HANDLE,
-            false,
-            info.ProcessId);
-
-        if (processHandle == IntPtr.Zero)
+        if (info.LockedFiles.Count == 0 || info.StartTimeUtc is null)
+            return OperationOutcome.Fail("File or process identity is unavailable. Rescan before closing handles.");
+        VerifiedProcess process;
+        try
         {
-            int error = Marshal.GetLastWin32Error();
-            string hint = error == NativeMethods.ERROR_ACCESS_DENIED
-                ? " Restart CoreFixKit as Administrator."
-                : string.Empty;
-
-            return OperationOutcome.Fail(
-                $"Could not open {info.DisplayName} (PID {info.ProcessId}) for handle duplication: " +
-                NativeMethods.FormatWin32Error(error) + "." + hint);
+            process = VerifiedProcess.Open(info.ProcessId, info.StartTimeUtc.Value.ToFileTimeUtc(),
+                NativeMethods.PROCESS_DUP_HANDLE | NativeMethods.PROCESS_SUSPEND_RESUME);
+            try { process.Suspend(); }
+            catch { process.Dispose(); throw; }
         }
+        catch (Exception ex) { return OperationOutcome.Fail("Handle close blocked: " + ex.Message); }
+        IntPtr processHandle = process.Handle;
 
         int closed = 0;
         var failures = new List<string>();
@@ -259,10 +267,8 @@ public sealed class HandleCloser
                         {
                             rejection = "skipped (handle ID was closed or reused for a non-file object)";
                         }
-                        else if (TryGetHandleFinalPath(probeHandle, out string? resolvedPath) &&
-                                 resolvedPath is not null &&
-                                 info.LockedFiles.Count > 0 &&
-                                 !MatchesLockedFiles(resolvedPath, info.LockedFiles))
+                        else if (!TryGetHandleFinalPath(probeHandle, out string? resolvedPath) ||
+                                 resolvedPath is null || !MatchesLockedFiles(resolvedPath, info.LockedFiles))
                         {
                             rejection = $"skipped (handle ID was reused for unrelated file '{resolvedPath}')";
                         }
@@ -308,12 +314,13 @@ public sealed class HandleCloser
         }
         finally
         {
-            NativeMethods.CloseHandle(processHandle);
+            if (!process.Resume()) failures.Add("Process resume failed; the owner may remain suspended.");
+            process.Dispose();
         }
 
         var outcome = new OperationOutcome
         {
-            Success = closed > 0,
+            Success = closed > 0 && !failures.Any(message => message.Contains("resume failed", StringComparison.OrdinalIgnoreCase)),
             AffectedCount = closed,
             Message = closed > 0
                 ? $"Closed {closed} file handle(s) inside {info.DisplayName} (PID {info.ProcessId}) without terminating it. " +
@@ -321,101 +328,24 @@ public sealed class HandleCloser
                 : $"No handle could be closed inside {info.DisplayName} (PID {info.ProcessId})."
         };
 
+        if (failures.Any(message => message.Contains("resume failed", StringComparison.OrdinalIgnoreCase)))
+            outcome.Message += " Process resume failed; the owner may remain suspended.";
+
+        if (closed > 0)
+        {
+            bool recorded = ActionLog.Default.Record(
+                ActionKinds.HandleClose,
+                info.DisplayName + " (PID " + info.ProcessId + ")",
+                "Closed " + closed + " file handle(s) with DUPLICATE_CLOSE_SOURCE.");
+            ActionLog.WithRecordResult(outcome, recorded);
+        }
+
         outcome.Details.AddRange(failures);
         return outcome;
     }
 
-    private static async Task<OperationOutcome> TerminateProcessCoreAsync(
-        LockedProcessInfo info,
-        bool allowCritical)
-    {
-        if (info.ProcessId == Environment.ProcessId)
-        {
-            return OperationOutcome.Fail("CoreFixKit cannot terminate itself.");
-        }
-
-        if (info.IsCritical || info.IsCriticalSystemProcess ||
-            CriticalProcessGuard.IsCriticalProcess(info.ProcessId, info.ProcessName, info.ExecutablePath))
-        {
-            return OperationOutcome.Fail(
-                $"{info.DisplayName} (PID {info.ProcessId}) is a critical OS process. " +
-                "Terminating it would trigger CRITICAL_PROCESS_DIED (BSOD 0xEF) and is permanently blocked.");
-        }
-
-        // The parameter is retained for source compatibility, but critical processes are never killable.
-        _ = allowCritical;
-
-        Process? process = null;
-
-        try
-        {
-            process = Process.GetProcessById(info.ProcessId);
-        }
-        catch (ArgumentException)
-        {
-            return OperationOutcome.Ok(
-                $"{info.DisplayName} (PID {info.ProcessId}) already exited; the handle is gone.",
-                0);
-        }
-        catch (Exception ex)
-        {
-            return OperationOutcome.Fail(
-                $"Could not access {info.DisplayName} (PID {info.ProcessId}): {ex.Message}");
-        }
-
-        using (process)
-        {
-            try
-            {
-                if (process.HasExited)
-                {
-                    return OperationOutcome.Ok(
-                        $"{info.DisplayName} (PID {info.ProcessId}) already exited; the handle is gone.",
-                        0);
-                }
-
-                process.Kill(entireProcessTree: true);
-
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-
-                return OperationOutcome.Ok(
-                    $"Terminated {info.DisplayName} (PID {info.ProcessId}).",
-                    1);
-            }
-            catch (OperationCanceledException)
-            {
-                return OperationOutcome.Fail(
-                    $"{info.DisplayName} (PID {info.ProcessId}) did not exit within 10 seconds. " +
-                    "It may be suspended or protected.");
-            }
-            catch (Win32Exception ex) when (ex.NativeErrorCode == NativeMethods.ERROR_ACCESS_DENIED)
-            {
-                bool requiresRestart = !ProcessInspector.IsAdministrator && !info.IsProtected;
-                string message = requiresRestart
-                    ? "Administrator privileges are required to terminate this elevated/system-session process"
-                    : $"Access denied while terminating {info.DisplayName} (PID {info.ProcessId}). Protected/anti-cheat/PPL processes may require Schedule Reboot Delete.";
-
-                return new OperationOutcome
-                {
-                    Success = false,
-                    Message = message,
-                    RequiresRestartAsAdmin = requiresRestart
-                };
-            }
-            catch (InvalidOperationException)
-            {
-                return OperationOutcome.Ok(
-                    $"{info.DisplayName} (PID {info.ProcessId}) exited before it could be terminated.",
-                    0);
-            }
-            catch (Exception ex)
-            {
-                return OperationOutcome.Fail(
-                    $"Could not terminate {info.DisplayName} (PID {info.ProcessId}): {ex.Message}");
-            }
-        }
-    }
+    private static Task<OperationOutcome> TerminateProcessCoreAsync(LockedProcessInfo info, bool allowCritical)
+        => ProcessTreeService.KillProcessTreeAsync(ProcessTreeService.PrepareTermination(new[] { info }));
 
     private static async Task<OperationOutcome> RestartExplorerCoreAsync()
     {
@@ -566,7 +496,7 @@ public sealed class HandleCloser
     {
         if (info.StartTimeUtc is null)
         {
-            return null;
+            return OperationOutcome.Fail("Process identity is unavailable. Rescan before acting.");
         }
 
         try
@@ -575,7 +505,7 @@ public sealed class HandleCloser
             DateTime currentStart = process.StartTime.ToUniversalTime();
             TimeSpan drift = (currentStart - info.StartTimeUtc.Value).Duration();
 
-            if (drift > TimeSpan.FromSeconds(2))
+            if (drift != TimeSpan.Zero)
             {
                 return OperationOutcome.Fail(
                     $"{info.DisplayName} was restarted after the scan (PID {info.ProcessId} now belongs to a different instance). " +
@@ -584,7 +514,7 @@ public sealed class HandleCloser
         }
         catch
         {
-            // Protected process: identity verification is impossible, but the handle duplication itself will fail safely.
+            return OperationOutcome.Fail("Process identity could not be verified. Rescan before acting.");
         }
 
         return null;

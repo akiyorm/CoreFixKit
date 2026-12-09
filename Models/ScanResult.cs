@@ -1,4 +1,4 @@
-namespace WhyCantIDelete.Models;
+﻿namespace WhyCantIDelete.Models;
 
 /// <summary>Aggregated output of a full lock analysis for one file or directory.</summary>
 public sealed class ScanResult
@@ -28,6 +28,9 @@ public sealed class ScanResult
     public List<LockedProcessInfo> Processes { get; set; } = new();
 
     public List<string> Warnings { get; } = new();
+
+    public bool IsIndeterminate => !TargetExists || (ProbeErrorCode != 0 && !ProbeLocked) || Warnings.Count > 0
+        || !DeepScanPerformed || !ModuleScanPerformed || !CwdScanPerformed;
 
     public bool HasLocks => Processes.Count > 0;
 

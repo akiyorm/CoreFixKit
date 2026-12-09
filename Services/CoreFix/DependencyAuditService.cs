@@ -72,8 +72,17 @@ public sealed class DependencyAuditService
         => dllName.StartsWith("api-ms-", StringComparison.OrdinalIgnoreCase) ||
            dllName.StartsWith("ext-ms-", StringComparison.OrdinalIgnoreCase);
 
-    public DependencyAuditResult Audit(string inputPath, string? explicitExe = null)
+    /// <param name="includeRuntimeInventory">
+    /// The installed-runtime inventory is a machine-wide registry/disk scan. A library audit
+    /// covers many applications in one pass, so it skips the per-audit inventory and reads it once.
+    /// </param>
+    public DependencyAuditResult Audit(
+        string inputPath,
+        string? explicitExe = null,
+        bool includeRuntimeInventory = true,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var start = DateTime.UtcNow;
         var result = new DependencyAuditResult
         {
@@ -145,14 +154,26 @@ public sealed class DependencyAuditService
         PeArchitecture targetArch = rootPe.Architecture;
         string appDir = Path.GetDirectoryName(targetExe) ?? string.Empty;
 
-        // System directories
-        string sysDir = targetArch == PeArchitecture.X64
-            ? Environment.SystemDirectory
-            : Environment.GetFolderPath(Environment.SpecialFolder.SystemX86);
-
+        var nativeArch = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture switch
+        {
+            System.Runtime.InteropServices.Architecture.X64 => PeArchitecture.X64,
+            System.Runtime.InteropServices.Architecture.X86 => PeArchitecture.X86,
+            System.Runtime.InteropServices.Architecture.Arm64 => PeArchitecture.Arm64,
+            _ => PeArchitecture.Unknown
+        };
+        if (targetArch == PeArchitecture.Unknown ||
+            (targetArch != nativeArch && targetArch != PeArchitecture.X86))
+        {
+            result.Error = "Static system DLL resolution for this target architecture is unsupported on this host. No architecture-mismatched system directory was substituted.";
+            return result;
+        }
+        string sysDir = targetArch == PeArchitecture.X86 && Environment.Is64BitOperatingSystem
+            ? Environment.GetFolderPath(Environment.SpecialFolder.SystemX86)
+            : Environment.SystemDirectory;
         if (string.IsNullOrWhiteSpace(sysDir) || !Directory.Exists(sysDir))
         {
-            sysDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "SysWOW64");
+            result.Error = "The target architecture's Windows system directory is unavailable.";
+            return result;
         }
 
         bool appDirIsSystem = string.Equals(
@@ -185,11 +206,13 @@ public sealed class DependencyAuditService
 
         PeImageInfo GetOrParsePe(string path)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (parsedPeCache.TryGetValue(path, out PeImageInfo? cached))
             {
                 return cached;
             }
 
+            if (parsedPeCache.Count >= 256) throw new InvalidDataException("Dependency image budget exceeded (256 images).");
             PeImageInfo parsed = PeBinaryParser.Parse(path);
             parsedPeCache[path] = parsed;
             return parsed;
@@ -207,13 +230,27 @@ public sealed class DependencyAuditService
 
         queue.Enqueue((targetExe, rootPe, false));
 
+        int totalEdges = 0, totalSymbols = 0;
         while (queue.Count > 0)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var (currentFilePath, currentPe, currentIsDelayOnly) = queue.Dequeue();
             string currentFileName = Path.GetFileName(currentFilePath);
-
-            foreach ((string importMod, bool edgeIsDelayLoad) in EnumerateImports(currentPe, currentIsDelayOnly))
+            if (currentPe.IsPartial)
             {
+                result.Error = "Partial PE evidence in " + currentFileName + ": " + string.Join("; ", currentPe.Warnings);
+            }
+            var importsByModule = currentPe.Imports.ToLookup(reference =>
+                (reference.Module.ToUpperInvariant(), reference.IsDelayLoad));
+
+            foreach ((string importMod, bool edgeIsDelayLoad, bool tableIsDelayLoad) in EnumerateImports(currentPe, currentIsDelayOnly))
+            {
+                if (++totalEdges > 16384 || findingsMap.Count >= 4096 || parsedPeCache.Count >= 255)
+                {
+                    result.Error = "Dependency traversal stopped at the bounded work limit; findings are incomplete.";
+                    queue.Clear();
+                    break;
+                }
                 string dllName = importMod.Trim();
                 if (string.IsNullOrWhiteSpace(dllName)) continue;
 
@@ -236,6 +273,11 @@ public sealed class DependencyAuditService
                 }
 
                 finding.RequiredBy.Add(currentFileName);
+                if (targetArch != nativeArch && KnownDlls.Contains(dllName))
+                {
+                    finding.IsResolutionUnverified = true;
+                    finding.Guidance = "Cross-architecture KnownDLL mapping is unverified; the host list is not proof of the target loader namespace.";
+                }
 
                 // Record the specific imported symbols/ordinals required by this dependency edge.
                 if (!edgeRefs.TryGetValue(dllName, out var refs))
@@ -244,18 +286,31 @@ public sealed class DependencyAuditService
                     edgeRefs[dllName] = refs;
                 }
 
-                foreach (PeImportReference importRef in currentPe.Imports)
+                foreach (PeImportReference importRef in importsByModule[(dllName.ToUpperInvariant(), tableIsDelayLoad)])
                 {
                     if (string.Equals(importRef.Module, dllName, StringComparison.OrdinalIgnoreCase) &&
-                        importRef.IsDelayLoad == edgeIsDelayLoad)
+                        importRef.IsDelayLoad == tableIsDelayLoad)
                     {
-                        refs.Add(importRef);
+                        if (++totalSymbols > 262144)
+                            throw new InvalidDataException("Dependency symbol budget exceeded; no complete audit is available.");
+                        refs.Add(new PeImportReference
+                        {
+                            Module = importRef.Module,
+                            Symbol = importRef.Symbol,
+                            Ordinal = importRef.Ordinal,
+                            IsDelayLoad = edgeIsDelayLoad
+                        });
                     }
                 }
 
                 // If already resolved, continue
                 if (finding.Status != DependencyStatus.Missing && finding.ResolvedPath != null)
                 {
+                    if (finding.IsLocalFile && finding.Status == DependencyStatus.OkLocal &&
+                        ShouldTraverseLocalDll(visitedDllFiles, finding.ResolvedPath, edgeIsDelayLoad))
+                    {
+                        queue.Enqueue((finding.ResolvedPath, GetOrParsePe(finding.ResolvedPath), edgeIsDelayLoad));
+                    }
                     continue;
                 }
 
@@ -263,38 +318,29 @@ public sealed class DependencyAuditService
                 if (IsVirtualApiSet(dllName))
                 {
                     result.ApiSetCount++;
-                    if (dllName.StartsWith("api-ms-win-crt-", StringComparison.OrdinalIgnoreCase))
+                    finding.Status = dllName.StartsWith("api-ms-win-crt-", StringComparison.OrdinalIgnoreCase)
+                        ? DependencyStatus.ApiSetUcrt : DependencyStatus.ApiSetOs;
+                    finding.IsResolutionUnverified = true;
+                    finding.ResolvedPath = null;
+                    finding.Guidance = "API Set contract: host schema and required exports were not resolved by this static audit.";
+                    if (finding.Status == DependencyStatus.ApiSetUcrt)
                     {
-                        if (ucrtbaseExists)
-                        {
-                            finding.Status = DependencyStatus.ApiSetUcrt;
-                            finding.ResolvedPath = Path.Combine(sysDir, "ucrtbase.dll");
-                        }
-                        else
-                        {
-                            finding.Status = DependencyStatus.Missing;
-                            finding.Runtime = RuntimeKnowledgeBase.Resolve(dllName, targetArch);
-                            finding.Guidance = "Universal C Runtime (UCRT) / Visual C++ 2015â€“2022 is missing.";
-                        }
-                    }
-                    else
-                    {
-                        finding.Status = DependencyStatus.ApiSetOs;
-                        finding.ResolvedPath = "Windows Virtual API Set (resolved by OS kernel)";
+                        finding.Runtime = RuntimeKnowledgeBase.Resolve(dllName, targetArch);
+                        finding.Guidance += ucrtbaseExists
+                            ? " A matching-directory ucrtbase.dll exists; this alone does not verify the contract."
+                            : " No ucrtbase.dll was found in the target system directory.";
                     }
                     continue;
                 }
 
                 // Resolution Logic:
                 // 1. KnownDLLs: resolve directly against target system folder
-                if (KnownDlls.Contains(dllName))
+                if (targetArch == nativeArch && KnownDlls.Contains(dllName))
                 {
                     string sysPath = Path.Combine(sysDir, dllName);
                     if (File.Exists(sysPath))
                     {
-                        finding.Status = DependencyStatus.OkSystem;
-                        finding.ResolvedPath = sysPath;
-                        finding.IsLocalFile = false;
+                        AuditFoundDll(finding, sysPath, targetArch, isLocal: false);
                         VerifyResolvedDllCompatibility(
                             finding,
                             edgeRefs.GetValueOrDefault(dllName) ?? new List<PeImportReference>(),
@@ -535,13 +581,16 @@ public sealed class DependencyAuditService
         result.DelayLoadCount = result.Findings.Count(finding => finding.IsDelayLoad);
 
         // Run installed runtimes inventory
-        try
+        if (includeRuntimeInventory)
         {
-            result.InstalledRuntimes.AddRange(InstalledRuntimeScanner.Scan());
-        }
-        catch
-        {
-            // Best effort
+            try
+            {
+                result.InstalledRuntimes.AddRange(InstalledRuntimeScanner.Scan());
+            }
+            catch
+            {
+                // Best effort
+            }
         }
 
         result.Duration = DateTime.UtcNow - start;
@@ -554,18 +603,18 @@ public sealed class DependencyAuditService
     /// Standard imports inherit the parent's delay-only state, while Data Directory #13 entries
     /// are always delay-loaded.
     /// </summary>
-    private static IEnumerable<(string Module, bool IsDelayLoad)> EnumerateImports(
+    private static IEnumerable<(string Module, bool IsDelayLoad, bool TableIsDelayLoad)> EnumerateImports(
         PeImageInfo pe,
         bool parentIsDelayOnly)
     {
         foreach (string module in pe.ImportModules)
         {
-            yield return (module, parentIsDelayOnly);
+            yield return (module, parentIsDelayOnly, false);
         }
 
         foreach (string module in pe.DelayLoadModules)
         {
-            yield return (module, true);
+            yield return (module, true, true);
         }
     }
 
@@ -610,10 +659,17 @@ public sealed class DependencyAuditService
             return;
         }
 
-        PeArchitecture foundArch = PeBinaryParser.ReadArchitecture(dllPath);
+        PeImageInfo image = PeBinaryParser.Parse(dllPath);
+        PeArchitecture foundArch = image.Architecture;
         finding.FoundArchitecture = foundArch;
 
-        if (foundArch == PeArchitecture.Unknown)
+        if (image.IsPartial)
+        {
+            finding.IsResolutionUnverified = true;
+            finding.Guidance = string.Join("; ", image.Warnings);
+        }
+
+        if (!image.IsValid || foundArch == PeArchitecture.Unknown)
         {
             finding.Status = DependencyStatus.CorruptedImage;
             finding.Guidance = "Invalid PE image header.";
@@ -704,7 +760,7 @@ public sealed class DependencyAuditService
     /// its original path. Refuses to overwrite an existing file so a newer, healthy DLL is
     /// never destroyed.
     /// </summary>
-    public static OperationOutcome RestoreQuarantinedDll(string originalDllPath)
+    public static OperationOutcome RestoreQuarantinedDll(string originalDllPath, string? exactBackupPath = null)
     {
         try
         {
@@ -726,7 +782,12 @@ public sealed class DependencyAuditService
                 return OperationOutcome.Fail("Target file already exists; remove or quarantine it first.");
             }
 
-            string? backupPath = FindLatestQuarantineBackup(originalDllPath);
+            string? backupPath = exactBackupPath ?? FindLatestQuarantineBackup(originalDllPath);
+            if (backupPath is not null && (!string.Equals(Path.GetDirectoryName(Path.GetFullPath(backupPath)),
+                    Path.GetFullPath(QuarantineDirectoryFor(directory)), StringComparison.OrdinalIgnoreCase) ||
+                    !Path.GetFileName(backupPath).StartsWith(fileName + ".", StringComparison.OrdinalIgnoreCase) ||
+                    !backupPath.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)))
+                return OperationOutcome.Fail("The recorded backup does not belong to this DLL's quarantine.");
 
             if (backupPath is null)
             {
@@ -737,7 +798,7 @@ public sealed class DependencyAuditService
             File.Move(backupPath, originalDllPath);
 
             return OperationOutcome.Ok(
-                "Restored " + fileName + " from .corefix_quarantine.",
+                "Restored " + fileName + " using backup " + Path.GetFileName(backupPath) + ".",
                 affectedCount: 1);
         }
         catch (Exception ex)
@@ -809,13 +870,19 @@ public sealed class DependencyAuditService
             Directory.CreateDirectory(quarantineDir);
 
             string fileName = Path.GetFileName(dllPath);
-            string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            string timestamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fffffff") + "_" + Guid.NewGuid().ToString("N");
             string destPath = Path.Combine(quarantineDir, $"{fileName}.{timestamp}.bak");
 
             File.Move(dllPath, destPath);
 
+            bool recorded = ActionLog.Default.Record(
+                ActionKinds.Quarantine,
+                dllPath,
+                "Moved to " + Path.GetFileName(quarantineDir) + " as " + Path.GetFileName(destPath) + ".",
+                ActionUndoKinds.QuarantineRestore, destPath);
+
             return OperationOutcome.Ok(
-                $"Quarantined {fileName} into .corefix_quarantine folder.",
+                $"Quarantined {fileName} into .corefix_quarantine folder." + (recorded ? "" : " Journal write failed; automatic undo is unavailable. Backup: " + destPath),
                 affectedCount: 1);
         }
         catch (Exception ex)
@@ -855,116 +922,67 @@ public sealed class DependencyAuditService
         }
 
         PeImageInfo resolvedPe = getOrParsePe(finding.ResolvedPath);
-        if (!resolvedPe.IsValid || resolvedPe.Exports is not { IsValid: true } exportTable)
+        if (!resolvedPe.IsValid)
         {
+            finding.Status = DependencyStatus.CorruptedImage;
+            finding.Guidance = resolvedPe.Error ?? "The resolved image could not be verified.";
+            return;
+        }
+        if (resolvedPe.Exports is not { IsValid: true } exportTable)
+        {
+            finding.Status = DependencyStatus.IncompatibleDll;
+            finding.Guidance = "The required exports could not be verified.";
+            finding.MissingExports.Clear();
+            finding.MissingExports.AddRange(refs.Select(reference =>
+                reference.Symbol ?? ("#" + reference.Ordinal)).Distinct().Take(32));
             return;
         }
 
         var missing = new List<string>();
-        var seenMissing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenMissing = new HashSet<string>(StringComparer.Ordinal);
+
+        bool? VerifyChain(PeImportReference reference, PeExportTable exports, string sourcePath,
+            HashSet<string> visited, int depth)
+        {
+            if (depth >= 32) return null;
+            string identity = sourcePath.ToUpperInvariant() + "|" + (reference.Symbol ?? "#" + reference.Ordinal);
+            if (!visited.Add(identity)) return null;
+            if (!IsImportSatisfied(reference, exports, out string? forwarder)) return false;
+            if (string.IsNullOrWhiteSpace(forwarder)) return true;
+            int dot = forwarder.IndexOf('.');
+            if (dot <= 0 || dot == forwarder.Length - 1) return false;
+            string module = forwarder[..dot];
+            if (IsVirtualApiSet(module)) return null;
+            string? target = ResolveForwarderTargetPath(forwarder, sourcePath, expectedArch,
+                sysDir, winDir, pathDirs, appDirIsSystem, appDir);
+            if (target is null) return false;
+            PeImageInfo pe = getOrParsePe(target);
+            if (!pe.IsValid || pe.Architecture != expectedArch || pe.Exports is not { IsValid: true } table) return false;
+            if (pe.IsPartial) return null;
+            string symbol = forwarder[(dot + 1)..];
+            PeImportReference next;
+            if (symbol.StartsWith('#'))
+            {
+                if (!int.TryParse(symbol[1..], out int ordinal)) return false;
+                next = new PeImportReference { Module = module, Ordinal = ordinal };
+            }
+            else next = new PeImportReference { Module = module, Symbol = symbol };
+            return VerifyChain(next, table, target, visited, depth + 1);
+        }
 
         foreach (PeImportReference importRef in refs)
         {
-            if (importRef.IsDelayLoad)
+            bool? verified = VerifyChain(importRef, exportTable, finding.ResolvedPath!,
+                new HashSet<string>(StringComparer.Ordinal), 0);
+            if (verified == true) continue;
+            if (verified is null)
             {
+                finding.IsResolutionUnverified = true;
+                finding.Guidance = "One or more forwarder chains require an unavailable API Set mapping, contain a cycle, or exceed the verification limit.";
                 continue;
             }
-
-            if (IsImportSatisfied(importRef, exportTable, out string? forwarderTarget))
-            {
-                if (!string.IsNullOrWhiteSpace(forwarderTarget))
-                {
-                    string? targetPath = ResolveForwarderTargetPath(
-                        forwarderTarget,
-                        finding.ResolvedPath!,
-                        expectedArch,
-                        sysDir,
-                        winDir,
-                        pathDirs,
-                        appDirIsSystem);
-
-                    if (!string.IsNullOrWhiteSpace(targetPath) && File.Exists(targetPath))
-                    {
-                        PeArchitecture targetArchFound = PeBinaryParser.ReadArchitecture(targetPath);
-                        if (targetArchFound == PeArchitecture.Unknown || targetArchFound != expectedArch)
-                        {
-                            string label = importRef.Symbol ?? ("#" + importRef.Ordinal?.ToString());
-                            if (seenMissing.Add("forwarder:" + label))
-                            {
-                                missing.Add(label + " -> " + forwarderTarget + " (arch/unreadable target)");
-                            }
-                            continue;
-                        }
-
-                        PeImageInfo targetPe = getOrParsePe(targetPath);
-                        if (!targetPe.IsValid || targetPe.Exports is not { IsValid: true } targetExports)
-                        {
-                            string label = importRef.Symbol ?? ("#" + importRef.Ordinal?.ToString());
-                            if (seenMissing.Add("forwarder:" + label))
-                            {
-                                missing.Add(label + " -> " + forwarderTarget + " (no exports)");
-                            }
-                            continue;
-                        }
-
-                        int dot = forwarderTarget.IndexOf('.');
-                        if (dot > 0 && dot < forwarderTarget.Length - 1)
-                        {
-                            string forwardedSymbol = forwarderTarget[(dot + 1)..];
-                            if (forwardedSymbol.StartsWith("#", StringComparison.Ordinal) &&
-                                int.TryParse(forwardedSymbol[1..], out int fOrd))
-                            {
-                                if (!targetExports.ExportedOrdinals.Contains(fOrd))
-                                {
-                                    string label = importRef.Symbol ?? ("#" + importRef.Ordinal?.ToString());
-                                    if (seenMissing.Add("forwarder:" + label))
-                                    {
-                                        missing.Add(label + " -> " + forwarderTarget);
-                                    }
-                                }
-                            }
-                            else
-                            {
-                                if (!targetExports.ExportedNames.Contains(forwardedSymbol) &&
-                                    !targetExports.ForwardedNames.ContainsKey(forwardedSymbol))
-                                {
-                                    string label = importRef.Symbol ?? ("#" + importRef.Ordinal?.ToString());
-                                    if (seenMissing.Add("forwarder:" + label))
-                                    {
-                                        missing.Add(label + " -> " + forwarderTarget);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    else
-                    {
-                        string label = importRef.Symbol ?? ("#" + importRef.Ordinal?.ToString());
-                        if (seenMissing.Add("forwarder-missing:" + label))
-                        {
-                            missing.Add(label + " -> " + forwarderTarget + " (target not found)");
-                        }
-                    }
-                }
-
-                continue;
-            }
-
-            // Conservative fallback: avoid false positives on resolved system/runtime modules
-            // when ordinal export parsing is ambiguous. Local DLLs remain strictly verified.
-            if (finding.IsLocalFile == false && importRef.IsOrdinal)
-            {
-                continue;
-            }
-
-            string missingLabel = importRef.IsOrdinal
-                ? "#" + importRef.Ordinal
-                : (importRef.Symbol ?? "(unknown symbol)");
-
-            if (seenMissing.Add(missingLabel))
-            {
-                missing.Add(missingLabel);
-            }
+            string label = importRef.Symbol ?? "#" + importRef.Ordinal;
+            if (seenMissing.Add(label)) missing.Add(label);
         }
 
         if (missing.Count == 0)
@@ -1062,11 +1080,6 @@ public sealed class DependencyAuditService
 
         foreach (PeImportReference importRef in refs)
         {
-            if (importRef.IsDelayLoad)
-            {
-                continue;
-            }
-
             if (!IsImportSatisfied(importRef, exports, out _))
             {
                 finding.AlsoNeedsRuntimeRepair = true;
@@ -1104,21 +1117,6 @@ public sealed class DependencyAuditService
             return true;
         }
 
-        // Case-insensitive fallback for robustness (some import tables/export naming differ in case).
-        string? matched = exports.ExportedNames.FirstOrDefault(n => string.Equals(n, importRef.Symbol, StringComparison.OrdinalIgnoreCase));
-        if (matched is not null)
-        {
-            if (exports.ForwardedNames.TryGetValue(matched, out forwarderTarget))
-            {
-                // keep target
-            }
-            else
-            {
-                exports.ForwardedNames.TryGetValue(importRef.Symbol, out forwarderTarget);
-            }
-            return true;
-        }
-
         return false;
     }
 
@@ -1129,7 +1127,8 @@ public sealed class DependencyAuditService
         string sysDir,
         string winDir,
         string[] pathDirs,
-        bool appDirIsSystem)
+        bool appDirIsSystem,
+        string applicationDirectory)
     {
         int dot = forwarderTarget.IndexOf('.');
         if (dot <= 0)
@@ -1143,12 +1142,21 @@ public sealed class DependencyAuditService
             return null;
         }
 
+        if (Path.GetFileName(module) != module || module.IndexOfAny(new[] { '/', '\\', ':' }) >= 0) return null;
         if (!module.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
         {
             module += ".dll";
         }
 
-        string currentDir = Path.GetDirectoryName(currentDllPath) ?? string.Empty;
+        bool nativeNamespace = (expectedArch == PeArchitecture.X86 && !Environment.Is64BitOperatingSystem) ||
+            (expectedArch == PeArchitecture.X64 && System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.X64) ||
+            (expectedArch == PeArchitecture.Arm64 && System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64);
+        if (nativeNamespace && KnownDlls.Contains(module))
+        {
+            string knownPath = Path.Combine(sysDir, module);
+            return File.Exists(knownPath) ? knownPath : null;
+        }
+        string currentDir = applicationDirectory;
         if (!string.IsNullOrWhiteSpace(currentDir))
         {
             string sameDir = Path.Combine(currentDir, module);

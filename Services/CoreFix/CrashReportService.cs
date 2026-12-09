@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -70,6 +70,10 @@ public static class CrashReportService
             AppendKeyValue(builder, "Access type", result.AccessType);
         }
 
+        AppendKeyValue(builder, "Accessed address", result.AccessAddressText);
+        AppendKeyValue(builder, "Instruction address", result.ExceptionAddress is ulong address ? "0x" + address.ToString("X") : "—");
+        AppendKeyValue(builder, "Partial evidence", result.IsPartial.ToString());
+        foreach (string warning in result.EvidenceWarnings) AppendKeyValue(builder, "Evidence warning", warning);
         AppendKeyValue(builder, "Thread id", result.ThreadText);
         AppendKeyValue(builder, "Faulting module", result.FaultingModuleText);
         AppendKeyValue(builder, "Faulting module path", Dash(result.FaultingModulePath));
@@ -78,6 +82,24 @@ public static class CrashReportService
             ? "—"
             : "0x" + result.FaultingModuleBase.Value.ToString("X"));
         AppendKeyValue(builder, "Module offset", result.ModuleOffsetText);
+
+        if (result.IsKernelDump)
+        {
+            AppendSection(builder, "KERNEL DUMP");
+            AppendKeyValue(builder, "Dump kind", Dash(result.DumpKindText));
+            AppendKeyValue(builder, "Kernel build", Dash(result.KernelBuildText));
+            AppendKeyValue(builder, "Recorded drivers", result.KernelModuleCount.ToString(CultureInfo.InvariantCulture));
+            AppendKeyValue(builder, "Bugcheck parameters", result.BugCheckParametersText);
+            if (!string.IsNullOrWhiteSpace(result.KernelReaderNote))
+            {
+                AppendKeyValue(builder, "Reader note", result.KernelReaderNote);
+            }
+
+            if (result.StackHits.Count > 0)
+            {
+                AppendKeyValue(builder, "Kernel stack", string.Join(", ", result.StackHits.Take(10).Select(hit => hit.Text)));
+            }
+        }
 
         AppendSection(builder, "ASSESSMENT");
         AppendKeyValue(builder, "Severity", result.Severity.ToUpperInvariant());
@@ -214,13 +236,34 @@ public static class CrashReportService
                 exceptionCategory = result.Category,
                 exceptionOffset = result.ExceptionOffset,
                 exceptionAddress = result.ExceptionAddress,
+                accessAddress = result.AccessAddress,
+                rawExitCode = result.RawExitCode,
+                stillRunning = result.StillRunning,
+                partial = result.IsPartial,
+                evidenceWarnings = result.EvidenceWarnings.ToArray(),
                 threadId = result.ThreadId,
                 accessType = string.IsNullOrWhiteSpace(result.AccessType) ? null : result.AccessType,
                 faultingModule = string.IsNullOrWhiteSpace(result.FaultingModuleName) ? null : result.FaultingModuleName,
                 faultingModulePath = string.IsNullOrWhiteSpace(result.FaultingModulePath) ? null : result.FaultingModulePath,
                 faultingModuleVersion = string.IsNullOrWhiteSpace(result.FaultingModuleVersion) ? null : result.FaultingModuleVersion,
+                faultingModuleTimeDateStamp = result.FaultingModuleTimeDateStamp,
                 faultingModuleBase = result.FaultingModuleBase,
                 faultingModuleOffset = result.FaultingModuleOffset,
+                kernelDump = result.IsKernelDump
+                    ? new
+                    {
+                        dumpKind = result.DumpKindText,
+                        kernelBuild = result.KernelBuildText,
+                        recordedDriverCount = result.KernelModuleCount,
+                        bugcheckParameters = result.BugCheckParameters.ToArray(),
+                        readerNote = string.IsNullOrWhiteSpace(result.KernelReaderNote) ? null : result.KernelReaderNote,
+                        stack = result.StackHits.Select(hit => new
+                        {
+                            driver = hit.DriverName,
+                            offset = "0x" + hit.Offset.ToString("X", CultureInfo.InvariantCulture)
+                        }).ToArray()
+                    }
+                    : null,
                 headline = result.Headline,
                 diagnosis = result.Diagnosis,
                 suggestion = result.Suggestion,
@@ -231,6 +274,11 @@ public static class CrashReportService
                 name = module.Name,
                 path = string.IsNullOrWhiteSpace(module.Path) ? null : module.Path,
                 faulting = module.IsFaulting,
+                diskIdentityVerified = module.IsDiskIdentityVerified,
+                recordedVersion = module.RecordedVersion,
+                currentVersion = module.CurrentVersion,
+                recordedTimeDateStamp = module.RecordedTimeDateStamp,
+                currentTimeDateStamp = module.CurrentTimeDateStamp,
                 baseAddress = module.BaseAddress == 0 ? (ulong?)null : module.BaseAddress,
                 sizeOfImage = module.SizeOfImage == 0 ? (uint?)null : module.SizeOfImage,
                 fileSizeBytes = module.FileSizeBytes,

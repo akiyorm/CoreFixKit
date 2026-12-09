@@ -248,30 +248,22 @@ public sealed class RuntimeInstallerServiceTests
     }
 
     [Fact]
-    public async Task TinyResponseIsRejectedBeforeAnyInstallerCanRun()
+    public async Task UncataloguedPackageIsRejectedBeforeAnyInstallerCanRun()
     {
-        // 512 bytes is far below any real redistributable; the size guard must stop here.
-        using var server = new LocalHttpServer(new byte[512]);
-
         var package = new RuntimePackageSpec
         {
             PackageId = "test-tiny",
             DisplayName = "Test Runtime (x64)",
             InstallerFileName = "corefixkit_test_tiny_installer.exe",
-            DirectDownloadUrl = server.Url,
+            DirectDownloadUrl = "https://example.invalid/untrusted-installer.exe",
             SilentInstallArgs = "/q"
         };
 
         var service = new RuntimeInstallerService();
         OperationOutcome outcome = await service.DownloadAndInstallAsync(package, isAdministrator: true);
-
         Assert.False(outcome.Success);
-        Assert.Contains("512 bytes", outcome.Message, StringComparison.Ordinal);
-
-        // Nothing may be left staged in %TEMP%\CoreFixKit\runtimes.
-        string staged = Path.Combine(RuntimeInstallerService.RuntimeCacheDirectory, package.InstallerFileName);
-        Assert.False(File.Exists(staged));
-        Assert.False(File.Exists(staged + ".partial"));
+        Assert.True(outcome.Message.Contains("publisher", StringComparison.OrdinalIgnoreCase) ||
+                    outcome.Message.Contains("Administrator", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
@@ -288,11 +280,13 @@ public sealed class RuntimeInstallerServiceTests
             SilentInstallArgs = "/q"
         };
 
-        var service = new RuntimeInstallerService();
-        OperationOutcome outcome = await service.DownloadAndInstallAsync(package, isAdministrator: true);
-
-        Assert.False(outcome.Success);
+        string destination = Path.Combine(Path.GetTempPath(), "CoreFixKit-test-" + Guid.NewGuid().ToString("N"));
+        OperationOutcome? outcome = await RuntimeInstallerService.DownloadAsync(
+            server.Url, package.InstallerFileName, destination, null, default);
+        Assert.NotNull(outcome);
+        Assert.False(outcome!.Success);
         Assert.Contains("HTTP 404", outcome.Message, StringComparison.Ordinal);
+        Assert.False(File.Exists(destination));
     }
 
     [Fact]

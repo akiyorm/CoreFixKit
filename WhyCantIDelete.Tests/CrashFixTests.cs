@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Buffers.Binary;
 using System.IO;
 using System.Linq;
@@ -184,46 +184,28 @@ public sealed class CrashFixTests : IDisposable
         CrashModuleInfo faulting = Assert.Single(result.Modules, module => module.IsFaulting);
         Assert.Equal(moduleName, faulting.Name);
         Assert.False(faulting.FileExists);
-        Assert.Contains(result.Findings, finding => finding.Code == "FaultingModuleMissing");
+        Assert.Contains(result.Findings, finding => finding.Code == "HistoricalModuleIdentityUnverified");
     }
 
     [Fact]
-    public void CrashFindingsCarryTheirRuntimePackageIntoTheJsonContract()
+    public void UnverifiedHistoricalModuleDoesNotRecommendARuntimeFromTodaysEmptyFile()
     {
         string appPath = CreateFakeExe("game.exe");
         File.WriteAllBytes(Path.Combine(_root, "vcruntime140.dll"), Array.Empty<byte>());
-
-        string path = WriteWerFile(
-            BuildWerText(appPath, "vcruntime140.dll", "c000007b", "0000000000000000", "APPCRASH"),
-            Encoding.Unicode);
-
+        string path = WriteWerFile(BuildWerText(appPath, "vcruntime140.dll", "c000007b", "0", "APPCRASH"), Encoding.Unicode);
         CrashAnalysisResult result = new CrashAnalysisService().AnalyzeWerReport(path);
-
-        Assert.True(result.Success, result.Error);
-
-        CrashFinding corrupt = Assert.Single(result.Findings, finding => finding.Code == "FaultingModuleCorrupt");
-        Assert.NotNull(corrupt.Runtime);
-        Assert.Equal("vc2015plus", corrupt.Runtime!.Id);
-        Assert.Contains("Visual C++", corrupt.RuntimeText, StringComparison.Ordinal);
-
-        string json = CrashReportService.BuildJsonReport(result);
-
-        using JsonDocument document = JsonDocument.Parse(json);
-        JsonElement runtime = document.RootElement
-            .GetProperty("findings")
-            .EnumerateArray()
-            .First(finding => finding.GetProperty("code").GetString() == "FaultingModuleCorrupt")
-            .GetProperty("runtime");
-
-        Assert.Equal(JsonValueKind.Object, runtime.ValueKind);
-        Assert.Equal("vc2015plus", runtime.GetProperty("id").GetString());
-        Assert.Contains("winget install", runtime.GetProperty("wingetCommand").GetString(), StringComparison.Ordinal);
+        var identity = Assert.Single(result.Findings, finding => finding.Code == "HistoricalModuleIdentityUnverified");
+        Assert.Null(identity.Runtime);
+        Assert.DoesNotContain(result.Findings, finding => finding.Code == "FaultingModuleCorrupt");
+        using JsonDocument json = JsonDocument.Parse(CrashReportService.BuildJsonReport(result));
+        Assert.False(json.RootElement.GetProperty("modules").EnumerateArray().First(module => module.GetProperty("faulting").GetBoolean())
+            .GetProperty("diskIdentityVerified").GetBoolean());
     }
 
     // ------------------------------------------------------------------ module validation
 
     [Fact]
-    public void ZeroByteFaultingModuleIsReportedAsCorrupt()
+    public void TodaysZeroByteModuleDoesNotEstablishHistoricalCorruption()
     {
         string appPath = CreateFakeExe("game.exe");
         string modulePath = Path.Combine(_root, "bad.dll");
@@ -236,9 +218,10 @@ public sealed class CrashFixTests : IDisposable
         CrashAnalysisResult result = new CrashAnalysisService().AnalyzeWerReport(path);
 
         Assert.True(result.Success, result.Error);
-        CrashFinding finding = Assert.Single(result.Findings, f => f.Code == "FaultingModuleCorrupt");
-        Assert.Equal("Error", finding.Severity);
-        Assert.Contains("0 bytes", finding.Detail, StringComparison.OrdinalIgnoreCase);
+        CrashFinding finding = Assert.Single(result.Findings, f => f.Code == "HistoricalModuleIdentityUnverified");
+        Assert.Equal("Warning", finding.Severity);
+        Assert.Equal(0L, Assert.Single(result.Modules, module => module.IsFaulting).FileSizeBytes);
+        Assert.DoesNotContain(result.Findings, f => f.Code == "FaultingModuleCorrupt");
     }
 
     [Fact]
@@ -267,9 +250,9 @@ public sealed class CrashFixTests : IDisposable
         CrashAnalysisResult result = new CrashAnalysisService().AnalyzeWerReport(path);
 
         Assert.Equal("x64", result.ProcessArchitectureText);
-        CrashFinding finding = Assert.Single(result.Findings, f => f.Code == "FaultingModuleArchitectureMismatch");
-        Assert.Contains("x86", finding.Detail, StringComparison.Ordinal);
-        Assert.Contains("x64", finding.Detail, StringComparison.Ordinal);
+        Assert.Single(result.Findings, f => f.Code == "HistoricalModuleIdentityUnverified");
+        Assert.DoesNotContain(result.Findings, f => f.Code == "FaultingModuleArchitectureMismatch");
+        Assert.Equal(PeArchitecture.X86, Assert.Single(result.Modules, module => module.IsFaulting).Architecture);
         Assert.Contains(result.Findings, f => f.Code == "LoaderFailure");
     }
 
@@ -294,8 +277,54 @@ public sealed class CrashFixTests : IDisposable
 
         CrashAnalysisResult result = new CrashAnalysisService().AnalyzeWerReport(path);
 
-        CrashFinding shadowing = Assert.Single(result.Findings, f => f.Code == "DllShadowing");
-        Assert.Contains("System32", shadowing.Detail, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(result.Findings, f => f.Code == "HistoricalModuleIdentityUnverified");
+        Assert.DoesNotContain(result.Findings, f => f.Code == "DllShadowing");
+        Assert.True(Assert.Single(result.Modules, module => module.IsFaulting).IsLocalOverlay);
+    }
+
+    [Fact]
+    public void InvalidSelectedStreamYieldsPartialEvidenceWithoutInventingAModuleOffset()
+    {
+        byte[] bytes = BuildMiniDump();
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(32 + 24 + 8), 0xFFFFFFF0);
+        string path = Path.Combine(_root, "partial.dmp");
+        File.WriteAllBytes(path, bytes);
+        var result = new CrashAnalysisService().AnalyzeMiniDump(path);
+        Assert.True(result.Success);
+        Assert.True(result.IsPartial);
+        Assert.NotEmpty(result.EvidenceWarnings);
+        Assert.Null(result.FaultingModuleOffset);
+        Assert.Equal(0x180001234ul, result.ExceptionAddress);
+        Assert.Equal(0xDEADBEEFul, result.AccessAddress);
+        using var json = JsonDocument.Parse(CrashReportService.BuildJsonReport(result));
+        Assert.True(json.RootElement.GetProperty("crash").GetProperty("partial").GetBoolean());
+        Assert.Equal(0xDEADBEEFul, json.RootElement.GetProperty("crash").GetProperty("accessAddress").GetUInt64());
+    }
+
+    [Fact]
+    public void AValidDumpWithoutAnExceptionRemainsPartialAndDoesNotEnterTheCrashDiary()
+    {
+        byte[] bytes = BuildMiniDump();
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(32 + 12), 99);
+        string path = Path.Combine(_root, "no-exception.dmp");
+        File.WriteAllBytes(path, bytes);
+        var result = new CrashAnalysisService().AnalyzeMiniDump(path);
+        Assert.True(result.Success);
+        Assert.True(result.IsPartial);
+        Assert.Null(result.ExceptionCode);
+        Assert.Null(CrashHistoryStore.CreateEntry(result));
+    }
+
+    [Fact]
+    public void SameNamedDumpModulesAreAttributedByRecordedRange()
+    {
+        string path = Path.Combine(_root, "same-name.dmp");
+        File.WriteAllBytes(path, BuildMiniDump(exePath: @"C:\one\same.dll", dllPath: @"C:\two\same.dll"));
+        var result = new CrashAnalysisService().AnalyzeMiniDump(path);
+        var faulting = Assert.Single(result.Modules, module => module.IsFaulting);
+        Assert.Equal(0x180000000ul, faulting.BaseAddress);
+        Assert.Equal(@"C:\two\same.dll", faulting.Path);
+        Assert.False(faulting.IsDiskIdentityVerified);
     }
 
     // ------------------------------------------------------------------ knowledge base / schema
@@ -436,7 +465,7 @@ public sealed class CrashFixTests : IDisposable
     /// Hand-built minidump: header + 3 directory entries + SystemInfo + ExceptionStream +
     /// ModuleListStream + two MINIDUMP_STRING names. The exception address sits inside module 2.
     /// </summary>
-    private static byte[] BuildMiniDump(ulong exceptionAddress = 0x180001234)
+    private static byte[] BuildMiniDump(ulong exceptionAddress = 0x180001234, string? exePath = null, string? dllPath = null)
     {
         const int headerSize = 32;
         const int directoryEntrySize = 12;
@@ -444,15 +473,15 @@ public sealed class CrashFixTests : IDisposable
 
         int directoryRva = headerSize;
         int systemInfoRva = directoryRva + streamCount * directoryEntrySize;
-        int exceptionRva = systemInfoRva + 8;
+        int exceptionRva = systemInfoRva + 56;
         int moduleListRva = exceptionRva + 8 + 152;
 
         const int moduleCount = 2;
         int moduleListSize = 4 + moduleCount * 108;
         int stringsRva = moduleListRva + moduleListSize;
 
-        const string exePath = @"C:\Games\game.exe";
-        const string dllPath = @"C:\Games\bad.dll";
+        exePath ??= @"C:\Games\game.exe";
+        dllPath ??= @"C:\Games\bad.dll";
 
         int exeNameRva = stringsRva;
         int exeNameBytes = exePath.Length * 2;
@@ -471,7 +500,7 @@ public sealed class CrashFixTests : IDisposable
 
         // MINIDUMP_DIRECTORY[0] = SystemInfoStream
         BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(directoryRva), 7);
-        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(directoryRva + 4), 4);
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(directoryRva + 4), 56);
         BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(directoryRva + 8), (uint)systemInfoRva);
 
         // MINIDUMP_DIRECTORY[1] = ExceptionStream
@@ -494,6 +523,7 @@ public sealed class CrashFixTests : IDisposable
         BinaryPrimitives.WriteUInt64LittleEndian(buffer.AsSpan(record + 16), exceptionAddress);
         BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(record + 24), 2);
         BinaryPrimitives.WriteUInt64LittleEndian(buffer.AsSpan(record + 32), 1); // write
+        BinaryPrimitives.WriteUInt64LittleEndian(buffer.AsSpan(record + 40), 0xDEADBEEF);
 
         // MINIDUMP_MODULE_LIST
         BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(moduleListRva), moduleCount);

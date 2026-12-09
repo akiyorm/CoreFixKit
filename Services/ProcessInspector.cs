@@ -298,11 +298,11 @@ internal static class ProcessInspector
 
             try
             {
-                info.StartTimeUtc = process.StartTime.ToUniversalTime();
+                if (!info.IdentityCapturedAtScan) info.StartTimeUtc = process.StartTime.ToUniversalTime();
             }
             catch
             {
-                info.StartTimeUtc = null;
+                if (!info.IdentityCapturedAtScan) info.StartTimeUtc = null;
             }
 
             try

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using WhyCantIDelete.Models.CoreFix;
 
 namespace WhyCantIDelete.Services.CoreFix;
@@ -57,28 +57,33 @@ public sealed class CrashMonitorService
             // Poll HasExited rather than relying on WaitForExitAsync: a few
             // native loader failures on Windows do not signal the managed
             // Process exit event consistently.
-            DateTime deadline = DateTime.UtcNow + timeout;
-            while (!process.HasExited && DateTime.UtcNow < deadline)
+            var sampledModules = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            TimeSpan nextSample = TimeSpan.Zero;
+            while (!process.HasExited && stopwatch.Elapsed < timeout)
             {
+                if (stopwatch.Elapsed >= nextSample && sampledModules.Count < 512)
+                {
+                    foreach (string module in await Task.Run(() => SnapshotModules(process), cancellationToken).ConfigureAwait(false))
+                    {
+                        if (sampledModules.Count >= 512) break;
+                        sampledModules.Add(module);
+                    }
+                    nextSample = stopwatch.Elapsed + TimeSpan.FromMilliseconds(250);
+                }
                 await Task.Delay(50, cancellationToken).ConfigureAwait(false);
             }
+            // Recheck after the last sample. One observation decides this branch.
             bool exited = process.HasExited;
-
             if (!exited)
             {
-                List<string> runningModules = SnapshotModules(process);
                 var runningResult = new LaunchMonitorResult
                 {
-                    Started = true,
-                    ExecutablePath = executablePath,
-                    StillRunning = !process.HasExited,
-                    Duration = stopwatch.Elapsed,
-                    Headline = "Process is still running",
-                    Diagnosis = "The application did not exit within the monitoring window.",
-                    Suggestion = "The startup path did not produce an immediate crash.",
-                    Severity = "Info"
+                    Started = true, ExecutablePath = executablePath, StillRunning = true,
+                    Duration = stopwatch.Elapsed, Headline = "Process was still running at the monitoring boundary",
+                    Diagnosis = "No exit was observed within the monitoring window.",
+                    Suggestion = "Analyze a WER report or dump if a later crash occurs.", Severity = "Info"
                 };
-                runningResult.LoadedModules.AddRange(runningModules);
+                runningResult.LoadedModules.AddRange(sampledModules);
                 return runningResult;
             }
 
@@ -88,10 +93,12 @@ public sealed class CrashMonitorService
                 Started = true,
                 ExecutablePath = executablePath,
                 ExitCode = process.ExitCode,
-                NtStatusCode = code,
+                NtStatusCode = CrashCodeKnowledgeBase.Resolve(code) is not null ? code : null,
                 StillRunning = false,
                 Duration = stopwatch.Elapsed
             };
+
+            result.LoadedModules.AddRange(sampledModules);
 
             // A process that terminated with a loader NTSTATUS can leave its
             // module list in a transient state. Avoid querying a dead process;
@@ -114,7 +121,7 @@ public sealed class CrashMonitorService
             else
             {
                 result.Headline = "Non-zero exit code";
-                result.Diagnosis = "The process exited with an unrecognized Windows status code.";
+                result.Diagnosis = "The process returned a non-zero raw exit code. No exception event was observed.";
                 result.Suggestion = "Use the exit code with the application's vendor logs for further diagnosis.";
                 result.Severity = "Warning";
             }
@@ -149,6 +156,7 @@ public sealed class CrashMonitorService
         var modules = new List<string>();
         try
         {
+            process.Refresh();
             foreach (ProcessModule module in process.Modules)
             {
                 if (!string.IsNullOrWhiteSpace(module.FileName))

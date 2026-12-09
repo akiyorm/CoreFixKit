@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -332,7 +332,7 @@ public partial class CrashFixView : UserControl
 
         if (accepted == true)
         {
-            await AnalyzeAsync(dialog.FileName);
+            await AnalyzeAsync(dialog.FileName, launch: true);
         }
     }
 
@@ -390,28 +390,40 @@ public partial class CrashFixView : UserControl
         }
     }
 
-    private async Task AnalyzeAsync(string path)
+    private async Task AnalyzeAsync(string path, bool launch = false)
     {
         if (_busy || string.IsNullOrWhiteSpace(path))
         {
             return;
         }
 
+        if (launch && ProcessInspector.IsAdministrator)
+        {
+            var confirm = new Dialogs.ConfirmDialog("Run executable as Administrator",
+                "This executable will run with this CoreFixKit session's Administrator privileges.",
+                "Launch & Monitor", danger: true, detail: path);
+            confirm.Owner = Window.GetWindow(this);
+            if (confirm.ShowDialog() != true) return;
+        }
+
         _busy = true;
         CrashBusyCard.Visibility = Visibility.Visible;
-        CrashBusyText.Text = path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+        CrashBusyText.Text = launch
             ? "Launching and monitoring the process (up to 10 seconds)…"
             : "Analyzing crash record…";
 
         try
         {
-            CrashAnalysisResult result = await _analysis.AnalyzeAsync(path);
+            CrashAnalysisResult result = launch
+                ? await _analysis.AnalyzeLiveAsync(path)
+                : await _analysis.AnalyzeAsync(path);
             _result = result;
             Render(result);
 
             if (result.Success)
             {
-                CrashHistory.Default.Record(result);
+                if (CrashHistory.Default.RecordWithStatus(result, out string? historyError) == CrashHistoryWriteStatus.Failed)
+                    ToastRequested?.Invoke("Analysis completed, but the crash diary could not be saved: " + historyError, StatusKind.Warning);
                 RefreshDiary();
                 RefreshDumpStatus();
             }
@@ -465,6 +477,7 @@ public partial class CrashFixView : UserControl
             {
                 CrashSourceKind.MiniDump => "DUMP",
                 CrashSourceKind.LiveMonitor => "LIVE",
+                CrashSourceKind.KernelDump => "KERNEL",
                 _ => "—"
             };
 
@@ -476,12 +489,30 @@ public partial class CrashFixView : UserControl
             : result.ExceptionName;
         CrashProcessArch.Text = result.ProcessArchitectureText;
 
+        CrashKernelCard.Visibility = result.IsKernelDump ? Visibility.Visible : Visibility.Collapsed;
+        if (result.IsKernelDump)
+        {
+            CrashKernelKind.Text = string.IsNullOrWhiteSpace(result.DumpKindText) ? "—" : result.DumpKindText;
+            CrashKernelBuild.Text = string.IsNullOrWhiteSpace(result.KernelBuildText) ? "—" : result.KernelBuildText;
+            CrashKernelDrivers.Text = result.KernelModuleCount == 0
+                ? "none recorded"
+                : result.KernelModuleCount + " drivers";
+            CrashKernelParameters.Text = result.BugCheckParametersText;
+            CrashKernelStack.Text = result.StackHits.Count == 0
+                ? (string.IsNullOrWhiteSpace(result.KernelReaderNote)
+                    ? "No kernel stack frame could be mapped onto a recorded driver."
+                    : result.KernelReaderNote)
+                : "Kernel stack: " + string.Join("  →  ", result.StackHits.Take(8).Select(hit => hit.Text));
+        }
+
         CrashModuleName.Text = result.FaultingModuleText;
         CrashModulePath.Text = result.FaultingModulePath;
         CrashModulePath.Visibility = string.IsNullOrWhiteSpace(result.FaultingModulePath)
             ? Visibility.Collapsed
             : Visibility.Visible;
-        CrashModuleOffset.Text = result.ModuleOffsetText;
+        CrashModuleOffset.Text = "Offset: " + result.ModuleOffsetText +
+            "\nInstruction: " + (result.ExceptionAddress is ulong instruction ? "0x" + instruction.ToString("X") : "—") +
+            "\nAccessed memory: " + result.AccessAddressText;
         CrashModuleArch.Text = result.ModuleToDisplayArchitecture();
         CrashModuleSize.Text = result.ModuleToDisplaySize();
         CrashModuleEvidence.Text = result.ModuleToDisplayEvidence();
@@ -521,6 +552,7 @@ public partial class CrashFixView : UserControl
         (string Text, Brush Brush) state = faulting switch
         {
             null => ("NOT RECORDED", (Brush)FindResource("TextMutedBrush")),
+            { IsDiskIdentityVerified: false } => ("IDENTITY UNVERIFIED", (Brush)FindResource("AccentAmberBrush")),
             { FileExists: false } => ("NOT ON DISK", (Brush)FindResource("AccentRoseBrush")),
             { FileSizeBytes: 0 } => ("CORRUPT", (Brush)FindResource("AccentRoseBrush")),
             { IsValidImage: false } => ("INVALID IMAGE", (Brush)FindResource("AccentRoseBrush")),
@@ -675,12 +707,31 @@ file static class CrashAnalysisPresentationExtensions
 
         if (module is null)
         {
+            if (result.IsKernelDump)
+            {
+                return "The dump did not attribute the faulting address to a loaded driver.";
+            }
+
             return result.Source == CrashSourceKind.LiveMonitor
                 ? "A live launch cannot report a faulting module: Windows only records it in a .wer report or a minidump."
                 : "The crash record does not name a faulting module.";
         }
 
         string evidence = module.EvidenceText;
+
+        if (result.IsKernelDump)
+        {
+            evidence += module.FileExists && module.IsValidImage
+                ? " The driver range and the file on disk were both validated."
+                : string.Empty;
+
+            if (result.StackHits.Count > 0)
+            {
+                evidence += " Kernel stack: " + string.Join(", ", result.StackHits.Take(5).Select(hit => hit.Text)) + ".";
+            }
+
+            return evidence;
+        }
 
         if (!string.IsNullOrWhiteSpace(module.ShadowedSystemPath))
         {

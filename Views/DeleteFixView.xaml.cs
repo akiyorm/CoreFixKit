@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -329,13 +329,20 @@ public partial class DeleteFixView : UserControl
                 ApplyOrbState(
                     OrbVisualState.Warning,
                     "A lock exists, but its owner is hidden",
-                    "Sharing violation detected. Use 'Kill Process Tree & Delete' or schedule a reboot delete.");
+                    "Exclusive access was denied by a sharing violation; no owner was verified.");
                 viewModel.StatusText = "Sharing violation detected without a named owner.";
                 ShowToast(viewModel.StatusText, StatusKind.Warning);
                 if (viewModel.IsSubPage)
                 {
                     await GoToAsync(AppPage.Home);
                 }
+            }
+            else if (result.IsIndeterminate)
+            {
+                ApplyOrbState(OrbVisualState.Warning, "Lock status is indeterminate", "Some access checks or scan layers were incomplete.");
+                viewModel.StatusText = "No owner verified. " + result.ProbeErrorText;
+                ShowToast(viewModel.StatusText, StatusKind.Warning);
+                if (viewModel.IsSubPage) await GoToAsync(AppPage.Home);
             }
             else
             {
@@ -383,6 +390,9 @@ public partial class DeleteFixView : UserControl
         if (result.CwdScanPerformed) parts.Add("CWD");
         if (result.ServiceScanPerformed) parts.Add("services");
 
+        if (result.IsIndeterminate) parts.Add("Partial / indeterminate");
+        if (result.Warnings.Count > 0) parts.Add(string.Join(" | ", result.Warnings));
+        if (result.ProbeErrorCode != 0) parts.Add(result.ProbeErrorText);
         return string.Join(" · ", parts);
     }
 
@@ -669,7 +679,13 @@ public partial class DeleteFixView : UserControl
                 viewModel.StatusText = $"Stopping {service.Name}...";
                 OperationOutcome stopOutcome = await _handleCloser.StopServiceAsync(serviceOwner, service);
                 ShowToast(stopOutcome.Message, stopOutcome.Success ? StatusKind.Success : StatusKind.Error);
-                await Task.Delay(300);
+                if (stopOutcome.Success)
+                {
+                    OperationOutcome afterStop = await DeleteWithSettingsAsync(path);
+                    if (afterStop.Success) { HandleTargetRemoved(afterStop.Message); return true; }
+                }
+                await ScanPathAsync(path);
+                return false;
             }
         }
 
@@ -685,10 +701,15 @@ public partial class DeleteFixView : UserControl
             return false;
         }
 
+        var terminationPlan = await Task.Run(() => ProcessTreeService.PrepareTermination(killable));
+        if (terminationPlan.Error is not null)
+        {
+            ShowToast(terminationPlan.Error, StatusKind.Warning);
+            return false;
+        }
         if (viewModel.Settings.ConfirmBeforeKill)
         {
-            string detail = string.Join(Environment.NewLine, killable.Take(10).Select(i => $"{i.DisplayName} (PID {i.ProcessId})"));
-            if (killable.Count > 10) detail += Environment.NewLine + $"… and {killable.Count - 10} more.";
+            string detail = terminationPlan.Description;
             var confirm = new ConfirmDialog(
                 "Kill process tree(s) and delete",
                 "The full process tree(s) for locking processes will be suspended and terminated before deletion. " +
@@ -702,13 +723,14 @@ public partial class DeleteFixView : UserControl
         }
 
         viewModel.StatusText = "Suspending and terminating locking process tree(s)...";
-        OperationOutcome killOutcome = await _handleCloser.TerminateProcessTreeAsync(killable, path);
+        OperationOutcome killOutcome = await _handleCloser.TerminateProcessTreeAsync(terminationPlan);
         if (killOutcome.RequiresRestartAsAdmin)
         {
             await HandleRestartAsAdminRequiredAsync(killOutcome.Message);
             return false;
         }
         ShowToast(killOutcome.Message, killOutcome.Success ? StatusKind.Success : StatusKind.Warning);
+        if (!killOutcome.Success) return false;
 
         await Task.Delay(250);
         viewModel.StatusText = "Deleting target after process-tree termination...";
@@ -1050,12 +1072,18 @@ public partial class DeleteFixView : UserControl
             return;
         }
 
+        var terminationPlan = await Task.Run(() => ProcessTreeService.PrepareTermination(new[] { selected }));
+        if (terminationPlan.Error is not null)
+        {
+            ShowToast(terminationPlan.Error, StatusKind.Warning);
+            return;
+        }
         var confirm = new ConfirmDialog(
             "Kill process tree and delete",
             $"Suspend and terminate the full process tree for {selected.DisplayName} (PID {selected.ProcessId}) and delete the target?",
             "Kill Process Tree & Delete",
             danger: true,
-            detail: selected.ExecutablePath ?? selected.ProcessName);
+            detail: terminationPlan.Description);
         Window? owner = Window.GetWindow(this);
         if (owner is not null) confirm.Owner = owner;
         if (confirm.ShowDialog() != true) return;
@@ -1064,13 +1092,14 @@ public partial class DeleteFixView : UserControl
         try
         {
             viewModel.StatusText = "Suspending and terminating process tree...";
-            OperationOutcome killOutcome = await _handleCloser.TerminateProcessTreeAsync(selected, path);
+            OperationOutcome killOutcome = await _handleCloser.TerminateProcessTreeAsync(terminationPlan);
             if (killOutcome.RequiresRestartAsAdmin)
             {
                 await HandleRestartAsAdminRequiredAsync(killOutcome.Message);
                 return;
             }
             ShowToast(killOutcome.Message, killOutcome.Success ? StatusKind.Success : StatusKind.Warning);
+            if (!killOutcome.Success) return;
 
             await Task.Delay(250);
             OperationOutcome deleteOutcome = await DeleteWithSettingsAsync(path);

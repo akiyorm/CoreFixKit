@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using WhyCantIDelete.Interop;
 using WhyCantIDelete.Models;
 
@@ -291,7 +291,7 @@ public static class WindowsServiceManager
         }
     }
 
-    public static OperationOutcome StopService(string serviceName)
+    public static OperationOutcome StopService(string serviceName, int? expectedHostPid = null)
     {
         if (string.IsNullOrWhiteSpace(serviceName))
         {
@@ -345,6 +345,9 @@ public static class WindowsServiceManager
                 return OperationOutcome.Ok($"The service {serviceName} is already stopped.", 0);
             }
 
+            if (expectedHostPid is null || before.Value.dwProcessId != (uint)expectedHostPid.Value)
+                return OperationOutcome.Fail("The service host changed or is unverified. Rescan before stopping it.");
+
             if ((before.Value.dwControlsAccepted & NativeMethods.SERVICE_ACCEPT_STOP) == 0)
             {
                 return OperationOutcome.Fail(
@@ -367,22 +370,124 @@ public static class WindowsServiceManager
                 Thread.Sleep(250);
                 NativeMethods.SERVICE_STATUS_PROCESS? current = QueryStatus(service);
 
-                if (current is null || current.Value.dwCurrentState == NativeMethods.SERVICE_STOPPED)
+                if (current is null)
+                    return OperationOutcome.Fail("Service stop was requested, but its status could not be verified.");
+                if (current.Value.dwCurrentState == NativeMethods.SERVICE_STOPPED)
                 {
-                    return OperationOutcome.Ok(
+                    bool recorded = ActionLog.Default.Record(
+                        ActionKinds.ServiceStop,
+                        serviceName,
+                        "Service stopped through the Service Control Manager.",
+                        ActionUndoKinds.ServiceStart);
+
+                    return ActionLog.WithRecordResult(OperationOutcome.Ok(
                         $"Stopped Windows service {serviceName}. Its host process should release the lock.",
-                        1);
+                        1), recorded);
                 }
             }
 
-            return OperationOutcome.Ok(
+            bool pendingRecorded = ActionLog.Default.Record(
+                ActionKinds.ServiceStop,
+                serviceName,
+                "Stop requested; the service is still in STOP_PENDING.");
+
+            return OperationOutcome.Fail(
                 $"Stop requested for Windows service {serviceName}. The service is still stopping (STOP_PENDING); " +
-                "rescan the target in a few seconds.",
+                "rescan the target in a few seconds." + (pendingRecorded ? "" : " Journal write failed."),
                 1);
         }
         catch (Exception ex)
         {
             return OperationOutcome.Fail($"Could not stop Windows service {serviceName}: {ex.Message}");
+        }
+        finally
+        {
+            if (service != IntPtr.Zero)
+            {
+                NativeMethods.CloseServiceHandle(service);
+            }
+
+            NativeMethods.CloseServiceHandle(scm);
+        }
+    }
+
+    /// <summary>
+    /// Starts a service again. Used by the action journal to reverse a recorded
+    /// <see cref="ActionKinds.ServiceStop"/> entry.
+    /// </summary>
+    public static OperationOutcome StartService(string serviceName)
+    {
+        if (string.IsNullOrWhiteSpace(serviceName))
+        {
+            return OperationOutcome.Fail("No Windows service name was supplied.");
+        }
+
+        IntPtr scm = NativeMethods.OpenSCManagerW(null, null, NativeMethods.SC_MANAGER_CONNECT);
+        if (scm == IntPtr.Zero)
+        {
+            return OperationOutcome.Fail(
+                "Could not open the Service Control Manager: " +
+                NativeMethods.FormatWin32Error(Marshal.GetLastWin32Error()) + ".");
+        }
+
+        IntPtr service = IntPtr.Zero;
+
+        try
+        {
+            service = NativeMethods.OpenServiceW(
+                scm,
+                serviceName,
+                NativeMethods.SERVICE_START | NativeMethods.SERVICE_QUERY_STATUS);
+
+            if (service == IntPtr.Zero)
+            {
+                int error = Marshal.GetLastWin32Error();
+                string hint = error == NativeMethods.ERROR_ACCESS_DENIED
+                    ? " Restart CoreFixKit as Administrator."
+                    : string.Empty;
+
+                return OperationOutcome.Fail(
+                    $"Could not open the service {serviceName}: {NativeMethods.FormatWin32Error(error)}.{hint}");
+            }
+
+            NativeMethods.SERVICE_STATUS_PROCESS? before = QueryStatus(service);
+            if (before is not null && before.Value.dwCurrentState is
+                NativeMethods.SERVICE_RUNNING or NativeMethods.SERVICE_START_PENDING)
+            {
+                return OperationOutcome.Ok($"The service {serviceName} is already running.", 0);
+            }
+
+            if (!NativeMethods.StartServiceW(service, 0, IntPtr.Zero))
+            {
+                int error = Marshal.GetLastWin32Error();
+                return OperationOutcome.Fail(
+                    $"The Service Control Manager rejected the start request for {serviceName}: " +
+                    NativeMethods.FormatWin32Error(error) + ".");
+            }
+
+            for (int attempt = 0; attempt < 40; attempt++)
+            {
+                Thread.Sleep(250);
+                NativeMethods.SERVICE_STATUS_PROCESS? current = QueryStatus(service);
+
+                if (current is not null && current.Value.dwCurrentState == NativeMethods.SERVICE_RUNNING)
+                {
+                    bool recorded = ActionLog.Default.Record(
+                        ActionKinds.ServiceStart,
+                        serviceName,
+                        "Service started again from the action journal.");
+
+                    return ActionLog.WithRecordResult(OperationOutcome.Ok($"Started Windows service {serviceName}.", 1), recorded);
+                }
+            }
+
+            return OperationOutcome.Ok(
+                $"Start requested for Windows service {serviceName}. The service is still starting (START_PENDING).",
+                1);
+        }
+        catch (Exception ex)
+        {
+            return OperationOutcome.Fail($"Could not start Windows service {serviceName}: {ex.Message}");
         }
         finally
         {

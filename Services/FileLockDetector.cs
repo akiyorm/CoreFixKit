@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -20,9 +20,14 @@ public sealed class FileLockDetector
     private const int RestartManagerBatchSize = 250;
     private const int RestartManagerMaxFiles = 512;
     private const int HandleQueryTimeoutMs = 50;
+    private static readonly SemaphoreSlim NameQuerySlots = new(4, 4);
     private const int InitialHandleBufferSize = 1 << 20;
 
-    public async Task<ScanResult> ScanPathAsync(
+    public Task<ScanResult> ScanPathAsync(
+        string path, IProgress<string>? progress = null, CancellationToken cancellationToken = default)
+        => Task.Run(() => ScanCoreAsync(path, progress, cancellationToken), cancellationToken);
+
+    private async Task<ScanResult> ScanCoreAsync(
         string path,
         IProgress<string>? progress = null,
         CancellationToken cancellationToken = default)
@@ -57,8 +62,8 @@ public sealed class FileLockDetector
             (result.ProbeLocked, result.ProbeErrorCode) = ProbeExclusiveAccess(normalizedPath, targetIsDirectory);
 
             progress?.Report("Collecting files for Restart Manager and probe...");
-            List<string> files = CollectCandidateFiles(normalizedPath, targetIsDirectory, progress, cancellationToken);
-            result.FilesScanned = files.Count;
+            List<string> files = CollectCandidateFiles(normalizedPath, targetIsDirectory, progress, result.Warnings, cancellationToken);
+            result.FilesScanned = Math.Min(files.Count, RestartManagerMaxFiles);
 
             var processMap = new Dictionary<int, LockedProcessInfo>();
             object mergeLock = new();
@@ -74,6 +79,7 @@ public sealed class FileLockDetector
                     {
                         if (ShouldSkipPid(hit.ProcessId)) continue;
                         LockedProcessInfo info = GetOrCreate(processMap, hit.ProcessId, hit.AppName ?? hit.ServiceName);
+                        info.StartTimeUtc = hit.StartTimeUtc;
                         info.RestartManagerDetected = true;
                         info.RestartManagerAppName = hit.AppName;
                         info.RestartManagerServiceName = hit.ServiceName;
@@ -166,11 +172,7 @@ public sealed class FileLockDetector
 
     private static string NormalizeInputPath(string path)
     {
-        string normalized = path.Trim().Trim('"');
-        if (normalized.StartsWith(@"\\?\", StringComparison.Ordinal))
-            normalized = normalized[4..];
-        try { normalized = Path.GetFullPath(normalized); } catch { }
-        return normalized.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return DeleteFixPathMatcher.Normalize(path.Trim().Trim('"'));
     }
 
     private static void PopulateProcessTreeMetadata(LockedProcessInfo info, string targetPath)
@@ -209,13 +211,12 @@ public sealed class FileLockDetector
 
             int error = Marshal.GetLastWin32Error();
             bool locked = error is NativeMethods.ERROR_SHARING_VIOLATION
-                or NativeMethods.ERROR_LOCK_VIOLATION
-                or NativeMethods.ERROR_ACCESS_DENIED;
+                or NativeMethods.ERROR_LOCK_VIOLATION;
             return (locked, error);
         }
         catch (Exception ex)
         {
-            return (true, ex.HResult & 0xFFFF);
+            return (false, ex.HResult & 0xFFFF);
         }
     }
 
@@ -223,6 +224,7 @@ public sealed class FileLockDetector
         string path,
         bool isDirectory,
         IProgress<string>? progress,
+        List<string> warnings,
         CancellationToken cancellationToken)
     {
         var files = new List<string>();
@@ -232,28 +234,49 @@ public sealed class FileLockDetector
             return files;
         }
 
-        try
+        var pending = new Stack<string>();
+        pending.Push(path);
+        int directories = 0, entries = 0, reparsePoints = 0, skippedDirectories = 0, enumerationFailures = 0;
+        var enumerationErrors = new List<string>();
+        while (pending.Count > 0 && files.Count <= RestartManagerMaxFiles)
         {
-            var options = new EnumerationOptions
+            cancellationToken.ThrowIfCancellationRequested();
+            if (++directories > 4096 || entries > 65536)
             {
-                RecurseSubdirectories = true,
-                IgnoreInaccessible = true,
-                ReturnSpecialDirectories = false,
-                AttributesToSkip = 0
-            };
-
-            foreach (string file in Directory.EnumerateFiles(path, "*", options))
+                warnings.Add("Restart Manager candidate enumeration reached its directory/entry budget.");
+                break;
+            }
+            string directory = pending.Pop();
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                files.Add(file);
-                if ((files.Count & 0xFF) == 0)
-                    progress?.Report($"Enumerating files: {files.Count:N0}...");
+                if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) { reparsePoints++; continue; }
+                foreach (string entry in Directory.EnumerateFileSystemEntries(directory))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (++entries > 65536) break;
+                    FileAttributes attributes = File.GetAttributes(entry);
+                    if ((attributes & FileAttributes.ReparsePoint) != 0) { reparsePoints++; continue; }
+                    if ((attributes & FileAttributes.Directory) != 0)
+                    {
+                        if (pending.Count < 4096) pending.Push(entry);
+                        else skippedDirectories++;
+                    }
+                    else files.Add(entry);
+                    if (files.Count > RestartManagerMaxFiles) break;
+                }
+                progress?.Report($"Collecting Restart Manager samples: {Math.Min(files.Count, RestartManagerMaxFiles)} file(s)...");
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                enumerationFailures++;
+                if (enumerationErrors.Count < 3) enumerationErrors.Add(ex.Message);
             }
         }
-        catch (Exception ex)
-        {
-            progress?.Report("File enumeration stopped early: " + ex.Message);
-        }
+        if (enumerationFailures > 0) warnings.Add($"Restart Manager enumeration could not read {enumerationFailures} branch(es): " + string.Join("; ", enumerationErrors));
+        if (skippedDirectories > 0) warnings.Add($"Restart Manager queue excluded {skippedDirectories} directory branch(es).");
+        if (entries > 65536) warnings.Add("Restart Manager candidate entry budget reached; coverage is partial.");
+        if (reparsePoints > 0) warnings.Add($"Restart Manager excluded {reparsePoints} reparse point(s).");
 
         return files;
     }
@@ -264,6 +287,7 @@ public sealed class FileLockDetector
         public int ProcessId { get; init; }
         public string? AppName { get; set; }
         public string? ServiceName { get; set; }
+        public DateTime? StartTimeUtc { get; init; }
     }
 
     private static Dictionary<int, RmHit> ScanWithRestartManager(
@@ -323,7 +347,8 @@ public sealed class FileLockDetector
                         if (ShouldSkipPid(pid)) continue;
                         if (!hits.TryGetValue(pid, out RmHit? hit))
                         {
-                            hit = new RmHit { ProcessId = pid };
+                            long created = NativeMethods.FileTimeToLong(infos[i].Process.ProcessStartTime);
+                            hit = new RmHit { ProcessId = pid, StartTimeUtc = created > 0 ? DateTime.FromFileTimeUtc(created) : null };
                             hits[pid] = hit;
                         }
                         if (!string.IsNullOrWhiteSpace(infos[i].strAppName)) hit.AppName ??= infos[i].strAppName.Trim();
@@ -344,7 +369,7 @@ public sealed class FileLockDetector
 
         if (files.Count > RestartManagerMaxFiles)
         {
-            warnings.Add($"Restart Manager registration capped at {RestartManagerMaxFiles} files for stability; NT/module/CWD layers cover the remainder.");
+            warnings.Add($"Restart Manager registration capped at {RestartManagerMaxFiles} files for stability; remaining paths are unverified by this layer. Reparse-point subtrees are excluded.");
         }
 
         return hits;
@@ -402,6 +427,7 @@ public sealed class FileLockDetector
 
         var openProcessHandles = new Dictionary<int, IntPtr>();
         var inaccessible = new HashSet<int>();
+        int uncertainQueries = 0, duplicateFailures = 0;
         int entrySize = Marshal.SizeOf<NativeMethods.SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX>();
         IntPtr currentProcess = NativeMethods.GetCurrentProcess();
 
@@ -409,7 +435,9 @@ public sealed class FileLockDetector
         {
             long handleCount = Marshal.ReadIntPtr(buffer).ToInt64();
             IntPtr entriesStart = IntPtr.Add(buffer, IntPtr.Size * 2);
-            long maxEntries = Math.Min(handleCount, 8_000_000);
+            long maxEntries = Math.Min(handleCount, Math.Min(8_000_000, (bufferLength - IntPtr.Size * 2L) / entrySize));
+            if (handleCount < 0) throw new InvalidDataException("The NT handle table count is invalid.");
+            if (maxEntries < handleCount) lock (mergeLock) warnings.Add("The NT handle table was bounded; coverage is incomplete.");
 
             for (long i = 0; i < maxEntries; i++)
             {
@@ -434,11 +462,15 @@ public sealed class FileLockDetector
                 if (sourceProcess == IntPtr.Zero) continue;
 
                 if (!NativeMethods.DuplicateHandle(sourceProcess, entry.HandleValue, currentProcess, out IntPtr dup, 0, false, NativeMethods.DUPLICATE_SAME_ACCESS))
-                    continue;
-
-                try
                 {
-                    string? objectName = QueryObjectNameWithTimeout(dup);
+                    duplicateFailures++;
+                    continue;
+                }
+
+                {
+                    // Ownership transfers to the bounded worker, including after timeout.
+                    string? objectName = QueryObjectNameWithTimeout(dup, out bool incomplete);
+                    if (incomplete) uncertainQueries++;
                     if (string.IsNullOrWhiteSpace(objectName)) continue;
 
                     string normalized = NormalizeObjectPath(objectName, volumeMap);
@@ -453,11 +485,11 @@ public sealed class FileLockDetector
                         info.HandleDetails.Add($"0x{entry.HandleValue.ToInt64():X} · access 0x{entry.GrantedAccess:X8} · {normalized}");
                     }
                 }
-                finally
-                {
-                    NativeMethods.CloseHandle(dup);
-                }
+
             }
+
+            if (uncertainQueries > 0 || duplicateFailures > 0)
+                lock (mergeLock) warnings.Add($"NT coverage incomplete: {uncertainQueries} name queries timed out or were unavailable; {duplicateFailures} handle duplications failed.");
 
             if (inaccessible.Count > 0)
             {
@@ -478,8 +510,7 @@ public sealed class FileLockDetector
         uint[] masks =
         {
             NativeMethods.PROCESS_QUERY_INFORMATION | NativeMethods.PROCESS_VM_READ | NativeMethods.PROCESS_DUP_HANDLE,
-            NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION | NativeMethods.PROCESS_DUP_HANDLE,
-            NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION
+            NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION | NativeMethods.PROCESS_DUP_HANDLE
         };
 
         foreach (uint mask in masks)
@@ -520,7 +551,7 @@ public sealed class FileLockDetector
                 long count = Marshal.ReadIntPtr(buffer).ToInt64();
                 IntPtr entries = IntPtr.Add(buffer, IntPtr.Size * 2);
                 int es = Marshal.SizeOf<NativeMethods.SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX>();
-                for (long i = 0; i < Math.Min(count, 8_000_000); i++)
+                for (long i = 0; i < Math.Min(count, Math.Min(8_000_000, (len - IntPtr.Size * 2L) / es)); i++)
                 {
                     var e = Marshal.PtrToStructure<NativeMethods.SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX>(IntPtr.Add(entries, checked((int)(i * es))));
                     if (e.UniqueProcessId.ToInt32() == Environment.ProcessId && e.HandleValue == probe) return e.ObjectTypeIndex;
@@ -532,12 +563,30 @@ public sealed class FileLockDetector
         return 0;
     }
 
-    private static string? QueryObjectNameWithTimeout(IntPtr handle)
+    private static string? QueryObjectNameWithTimeout(IntPtr handle, out bool incomplete)
     {
+        incomplete = true;
+        if (!NameQuerySlots.Wait(0))
+        {
+            NativeMethods.CloseHandle(handle);
+            return null;
+        }
+        Task<string?> task;
         try
         {
-            var task = Task.Run(() => QueryObjectName(handle));
-            return task.Wait(HandleQueryTimeoutMs) ? task.Result : null;
+            task = Task.Factory.StartNew(() =>
+            {
+                try { return QueryObjectName(handle); }
+                finally { NativeMethods.CloseHandle(handle); NameQuerySlots.Release(); }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+        catch { NativeMethods.CloseHandle(handle); NameQuerySlots.Release(); return null; }
+        try
+        {
+            if (!task.Wait(HandleQueryTimeoutMs)) return null;
+            string? name = task.GetAwaiter().GetResult();
+            incomplete = name is null;
+            return name;
         }
         catch { return null; }
     }
@@ -650,7 +699,7 @@ public sealed class FileLockDetector
                 IntPtr snapshot = CreateModuleSnapshot(p.Id, out int snapErr);
                 if (snapshot == IntPtr.Zero)
                 {
-                    if (snapErr == NativeMethods.ERROR_ACCESS_DENIED) inaccessible++;
+                    if (snapErr != 0) inaccessible++;
                 }
                 else
                 {
@@ -691,7 +740,7 @@ public sealed class FileLockDetector
         }
 
         if (inaccessible > 0)
-            lock (mergeLock) warnings.Add($"{inaccessible} process(es) refused module snapshot access; their loaded modules were not fully inspected.");
+            lock (mergeLock) warnings.Add($"{inaccessible} process(es) had unavailable module snapshots; their loaded modules were not fully inspected.");
         progress?.Report($"Modules/EXEs: {inspected} process(es) inspected, {matches} matching path(s).");
         return true;
     }
@@ -722,6 +771,13 @@ public sealed class FileLockDetector
                 ProcessName = name,
                 DisplayName = ProcessInspector.GetFriendlyName(name)
             };
+            info.IdentityCapturedAtScan = true;
+            try
+            {
+                using Process process = Process.GetProcessById(pid);
+                info.StartTimeUtc = process.StartTime.ToUniversalTime();
+            }
+            catch { info.StartTimeUtc = null; }
             map[pid] = info;
         }
         return info;
@@ -750,9 +806,12 @@ public sealed class FileLockDetector
     {
         if (string.IsNullOrWhiteSpace(ntPath)) return string.Empty;
         string value = ntPath.Trim();
+        if (value.StartsWith(@"\Device\Mup\", StringComparison.OrdinalIgnoreCase))
+            return DeleteFixPathMatcher.Normalize(@"\\" + value[12..]);
         foreach (var kvp in volumeMap.OrderByDescending(k => k.Key.Length))
         {
-            if (value.StartsWith(kvp.Key, StringComparison.OrdinalIgnoreCase))
+            if (value.StartsWith(kvp.Key, StringComparison.OrdinalIgnoreCase) &&
+                (value.Length == kvp.Key.Length || value[kvp.Key.Length] == '\\'))
             {
                 string rest = value[kvp.Key.Length..];
                 value = kvp.Value + rest;

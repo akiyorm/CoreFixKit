@@ -14,7 +14,7 @@
                             <Viewbox Width="15" Height="15" Margin="0,0,7,0"><Path Width="24" Height="24" Data="M12,2.5 L19.5,5.5 V11.2 C19.5,16.1 16.3,20.2 12,21.8 C7.7,20.2 4.5,16.1 4.5,11.2 V5.5 Z M8.8,12.2 L11,14.4 L15.4,9.8" Stroke="{StaticResource TextSecondaryBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent" /></Viewbox>
                             <TextBlock Text="Updates" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
                         </StackPanel>
-                        <TextBlock Text="{Binding BaseVersion, StringFormat='Version {0}'}" Margin="0,9,0,0" FontSize="13" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
+                        <TextBlock Text="{Binding AppVersion, StringFormat='Version {0}'}" Margin="0,9,0,0" FontSize="13" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
                         <TextBlock Text="{Binding UpdateStatusText}" Margin="0,3,0,0" FontSize="10.5" Foreground="{StaticResource AccentBlueBrush}" TextWrapping="Wrap" />
                         <TextBlock Text="CoreFixKit checks GitHub Releases for new versions. by akiyorm" Margin="0,5,0,0" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" />
                     </StackPanel>
@@ -26,7 +26,7 @@
                     </StackPanel>
                 </Grid>
             </Border>
-            <Border Style="{StaticResource Card}" Margin="0,10,0,0" Padding="12"><StackPanel><TextBlock Text="WHAT'S NEW / ABOUT" Style="{StaticResource GroupHeading}" Margin="0,0,0,6" /><TextBlock TextWrapping="Wrap" FontSize="11.5" LineHeight="16" Foreground="{StaticResource TextSecondaryBrush}"><Run Text="CoreFixKit " /><Run Text="{Binding BaseVersion, StringFormat='v{0}', Mode=OneWay}" /><Run Text=" combines CoreFixLib native PE diagnostics, runtime repair guidance and the DeleteFix lock/process inspector." /></TextBlock></StackPanel></Border>
+            <Border Style="{StaticResource Card}" Margin="0,10,0,0" Padding="12"><StackPanel><TextBlock Text="WHAT'S NEW / ABOUT" Style="{StaticResource GroupHeading}" Margin="0,0,0,6" /><TextBlock TextWrapping="Wrap" FontSize="11.5" LineHeight="16" Foreground="{StaticResource TextSecondaryBrush}"><Run Text="CoreFixKit " /><Run Text="{Binding AppVersion, StringFormat='v{0}', Mode=OneWay}" /><Run Text=" combines CoreFixLib native PE diagnostics, runtime repair guidance and the DeleteFix lock/process inspector." /></TextBlock></StackPanel></Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

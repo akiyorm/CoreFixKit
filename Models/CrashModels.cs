@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Windows.Media;
 using WhyCantIDelete.Services.CoreFix;
 
@@ -10,7 +10,8 @@ public enum CrashSourceKind
     Unknown = 0,
     WerReport = 1,
     MiniDump = 2,
-    LiveMonitor = 3
+    LiveMonitor = 3,
+    KernelDump = 4
 }
 
 /// <summary>One module that was mapped into the crashing process.</summary>
@@ -23,6 +24,16 @@ public sealed class CrashModuleInfo
     public ulong BaseAddress { get; init; }
 
     public uint SizeOfImage { get; init; }
+
+    public string RecordedVersion { get; init; } = string.Empty;
+    public string CurrentVersion { get; init; } = string.Empty;
+    public bool IsDiskIdentityVerified { get; init; }
+    public uint RecordedTimeDateStamp { get; init; }
+    public uint CurrentTimeDateStamp { get; init; }
+    public uint CurrentSizeOfImage { get; init; }
+    public string DiskIdentityText => IsDiskIdentityVerified
+        ? "Current file matches the recorded metadata."
+        : "Current disk identity is unverified; disk findings do not establish the crash-time state.";
 
     public bool IsFaulting { get; init; }
 
@@ -84,6 +95,8 @@ public sealed class CrashModuleInfo
         {
             return "The recorded module path no longer exists on disk.";
         }
+
+        if (!IsDiskIdentityVerified) return DiskIdentityText + " Current file: " + (IsValidImage ? "readable PE image." : "unreadable or empty PE image.");
 
         if (FileSizeBytes == 0)
         {
@@ -191,6 +204,7 @@ public sealed class CrashRecord
         CrashSourceKind.WerReport => "WER",
         CrashSourceKind.MiniDump => "DUMP",
         CrashSourceKind.LiveMonitor => "LIVE",
+        CrashSourceKind.KernelDump => "KERNEL",
         _ => "—"
     };
 
@@ -229,6 +243,13 @@ public sealed class CrashAnalysisResult
     private static readonly Brush RoseBrush = Frozen("#EF4444");
     private static readonly Brush BlueBrush = Frozen("#38BDF8");
 
+    public bool IsPartial { get; set; }
+    public List<string> EvidenceWarnings { get; } = new();
+    public uint? RawExitCode { get; set; }
+    public bool StillRunning { get; set; }
+    public ulong? AccessAddress { get; set; }
+    public string AccessAddressText => AccessAddress is null ? "—" : "0x" + AccessAddress.Value.ToString("X");
+
     public bool Success { get; set; }
 
     public string? Error { get; set; }
@@ -266,6 +287,8 @@ public sealed class CrashAnalysisResult
 
     public string FaultingModuleVersion { get; set; } = string.Empty;
 
+    public uint? FaultingModuleTimeDateStamp { get; set; }
+
     public ulong? FaultingModuleBase { get; set; }
 
     public ulong? FaultingModuleOffset { get; set; }
@@ -296,6 +319,32 @@ public sealed class CrashAnalysisResult
 
     public string ExceptionName { get; set; } = string.Empty;
 
+    // ---------------------------------------------------------------- kernel dump (D6)
+
+    /// <summary>"Small (triage)", "Kernel", "Full" or "Bitmap" — read from DUMP_HEADER64.</summary>
+    public string DumpKindText { get; set; } = string.Empty;
+
+    /// <summary>Kernel build / processor count summary from the dump header.</summary>
+    public string KernelBuildText { get; set; } = string.Empty;
+
+    /// <summary>Number of loaded drivers the kernel dump record actually exposed.</summary>
+    public int KernelModuleCount { get; set; }
+
+    /// <summary>Set when the triage driver list existed but could not be trusted/read.</summary>
+    public string KernelReaderNote { get; set; } = string.Empty;
+
+    /// <summary>The four bugcheck parameters, formatted as 0x-prefixed hex values.</summary>
+    public List<string> BugCheckParameters { get; } = new();
+
+    public string BugCheckParametersText => BugCheckParameters.Count == 0
+        ? "—"
+        : string.Join("  ·  ", BugCheckParameters);
+
+    /// <summary>Kernel stack return addresses mapped to loaded drivers, top first.</summary>
+    public List<KernelStackHit> StackHits { get; } = new();
+
+    public bool IsKernelDump => Source == CrashSourceKind.KernelDump;
+
     public string ExceptionText => ExceptionCode is null
         ? "No exception code recorded"
         : ExceptionCodeText + "  ·  " + ExceptionName;
@@ -319,6 +368,7 @@ public sealed class CrashAnalysisResult
         CrashSourceKind.WerReport => "Windows Error Reporting (.wer)",
         CrashSourceKind.MiniDump => "Minidump (.dmp)",
         CrashSourceKind.LiveMonitor => "Live launch monitor",
+        CrashSourceKind.KernelDump => "Kernel memory dump (MEMORY.DMP / Minidump)",
         _ => "Unknown source"
     };
 
@@ -423,6 +473,9 @@ public sealed class MiniDumpData
 {
     public string FilePath { get; init; } = string.Empty;
 
+    public bool IsPartial { get; set; }
+    public List<string> Warnings { get; } = new();
+
     public bool IsValid { get; set; }
 
     public string? Error { get; set; }
@@ -453,6 +506,75 @@ public sealed class MiniDumpData
         : DateTimeOffset.FromUnixTimeSeconds(TimeDateStamp).UtcDateTime;
 }
 
+/// <summary>
+/// One loaded driver recorded by a kernel triage dump (<c>TRIAGE_DUMP64</c> driver list).
+/// <see cref="BaseAddress"/> and <see cref="SizeOfImage"/> are the values the kernel had loaded,
+/// so the faulting address can be attributed without any symbol server.
+/// </summary>
+public sealed class KernelDumpModule
+{
+    public string Name { get; init; } = string.Empty;
+
+    public ulong BaseAddress { get; init; }
+
+    public uint SizeOfImage { get; init; }
+
+    public uint TimeDateStamp { get; init; }
+
+    public uint CheckSum { get; init; }
+
+    public bool Contains(ulong address) =>
+        SizeOfImage > 0 && address >= BaseAddress && address - BaseAddress < SizeOfImage;
+
+    public string RangeText => "0x" + BaseAddress.ToString("X") +
+                               (SizeOfImage == 0 ? string.Empty : " + 0x" + SizeOfImage.ToString("X"));
+}
+
+/// <summary>One kernel-stack return address resolved to a loaded driver.</summary>
+public sealed class KernelStackHit
+{
+    public string DriverName { get; init; } = string.Empty;
+
+    public ulong Offset { get; init; }
+
+    public string Text => DriverName + "+0x" + Offset.ToString("X");
+}
+
+/// <summary>Raw, still-unresolved content of one kernel memory dump (DUMP_HEADER64).</summary>
+public sealed class KernelDumpData
+{
+    public string FilePath { get; init; } = string.Empty;
+
+    public bool IsValid { get; set; }
+
+    public string? Error { get; set; }
+
+    public uint MajorVersion { get; set; }
+
+    public uint BuildNumber { get; set; }
+
+    public uint NumberProcessors { get; set; }
+
+    public uint MachineImageType { get; set; }
+
+    public PeArchitecture ProcessArchitecture { get; set; }
+
+    public uint DumpType { get; set; }
+
+    public string DumpKindText { get; set; } = string.Empty;
+
+    public uint? BugCheckCode { get; set; }
+
+    public ulong[] BugCheckParameters { get; set; } = new ulong[4];
+
+    /// <summary>Set when the dump is a triage dump whose driver list could not be trusted.</summary>
+    public string? TriageLayoutError { get; set; }
+
+    public List<KernelDumpModule> Modules { get; } = new();
+
+    public List<KernelStackHit> StackHits { get; } = new();
+}
+
 /// <summary>One module entry from <c>MINIDUMP_MODULE_LIST</c>.</summary>
 public sealed class MiniDumpModule
 {
@@ -465,4 +587,6 @@ public sealed class MiniDumpModule
     public uint SizeOfImage { get; init; }
 
     public uint TimeDateStamp { get; init; }
+
+    public string FileVersion { get; init; } = string.Empty;
 }

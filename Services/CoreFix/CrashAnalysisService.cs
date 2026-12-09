@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using WhyCantIDelete.Models.CoreFix;
@@ -29,7 +29,7 @@ public sealed class CrashAnalysisService
     {
         if (string.IsNullOrWhiteSpace(path))
         {
-            return Fail(path ?? string.Empty, "No crash report, dump or executable was provided.");
+            return Fail(path ?? string.Empty, "No crash report or dump was provided.");
         }
 
         string fullPath;
@@ -46,7 +46,7 @@ public sealed class CrashAnalysisService
         {
             if (Directory.Exists(fullPath))
             {
-                return Fail(fullPath, "CrashFix expects a .wer report, a .dmp minidump or an .exe to monitor, not a folder.");
+                return Fail(fullPath, "Select a .wer report or .dmp minidump file.");
             }
 
             if (!File.Exists(fullPath))
@@ -59,6 +59,13 @@ public sealed class CrashAnalysisService
                 return await Task.Run(() => AnalyzeWerReport(fullPath), cancellationToken).ConfigureAwait(false);
             }
 
+            // A kernel dump also ends in .dmp but starts with PAGE/DU64, not MDMP, so the
+            // signature decides before the extension-based minidump path is considered.
+            if (KernelDumpReader.LooksLikeKernelDump(fullPath))
+            {
+                return await Task.Run(() => AnalyzeKernelDump(fullPath), cancellationToken).ConfigureAwait(false);
+            }
+
             if (MiniDumpReader.LooksLikeMiniDump(fullPath))
             {
                 return await Task.Run(() => AnalyzeMiniDump(fullPath), cancellationToken).ConfigureAwait(false);
@@ -66,10 +73,10 @@ public sealed class CrashAnalysisService
 
             if (fullPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             {
-                return await AnalyzeLiveAsync(fullPath, cancellationToken).ConfigureAwait(false);
+                return Fail(fullPath, "Use the explicit Launch & Monitor action to run an executable.");
             }
 
-            return Fail(fullPath, "Unsupported input. Drop a .wer report, a .dmp minidump or an .exe to monitor.");
+            return Fail(fullPath, "Unsupported input. Select a .wer report or .dmp minidump. Use Launch & Monitor to run an executable.");
         }
         catch (OperationCanceledException)
         {
@@ -159,6 +166,7 @@ public sealed class CrashAnalysisService
             ExceptionOffset = exceptionOffset,
             FaultingModuleName = faultingModuleName,
             FaultingModuleVersion = WerReportReader.FirstNonEmpty(data.SignatureValue("Fault Module Version")),
+            FaultingModuleTimeDateStamp = WerReportReader.TryParseHexUInt32(data.SignatureValue("Fault Module Timestamp")),
             FaultingModuleOffset = exceptionOffset,
             ProcessArchitecture = ResolveExecutableArchitecture(applicationPath)
         };
@@ -185,7 +193,7 @@ public sealed class CrashAnalysisService
             }
         }
 
-        PopulateModules(result, modulePaths, faultingModuleName, applicationPath);
+        PopulateModules(result, modulePaths, faultingModuleName, applicationPath, recordedPaths: new HashSet<string>(data.LoadedModules, StringComparer.OrdinalIgnoreCase));
         Complete(result, stopwatch.Elapsed);
         return result;
     }
@@ -210,6 +218,7 @@ public sealed class CrashAnalysisService
             EventType = "MiniDump",
             ExceptionCode = dump.ExceptionCode,
             ExceptionAddress = dump.ExceptionAddress,
+            IsPartial = dump.IsPartial,
             ThreadId = dump.ThreadId,
             EventTimeUtc = dump.CrashTimeUtc,
             ProcessArchitecture = dump.ProcessArchitecture
@@ -221,6 +230,7 @@ public sealed class CrashAnalysisService
         if (dump.ExceptionCode == 0xC0000005)
         {
             result.AccessType = CrashCodeKnowledgeBase.DescribeAccessKind(dump.AccessKind);
+            result.AccessAddress = dump.AccessAddress;
         }
 
         // The executable is always present in the module list, so the application identity
@@ -234,10 +244,15 @@ public sealed class CrashAnalysisService
             result.ApplicationName = Path.GetFileName(executable.Path);
         }
 
-        MiniDumpModule? faulting = dump.ExceptionAddress is null
-            ? null
-            : dump.Modules.FirstOrDefault(m => m.BaseAddress <= dump.ExceptionAddress.Value &&
-                                               m.BaseAddress + m.SizeOfImage > dump.ExceptionAddress.Value);
+        var faultCandidates = dump.ExceptionAddress is null ? new List<MiniDumpModule>() : dump.Modules
+            .Where(module => module.BaseAddress <= dump.ExceptionAddress.Value &&
+                dump.ExceptionAddress.Value - module.BaseAddress < module.SizeOfImage).Take(2).ToList();
+        MiniDumpModule? faulting = faultCandidates.Count == 1 ? faultCandidates[0] : null;
+        if (faultCandidates.Count > 1)
+        {
+            result.IsPartial = true;
+            result.EvidenceWarnings.Add("The instruction address matches overlapping module ranges; attribution is ambiguous.");
+        }
 
         if (faulting is not null)
         {
@@ -249,23 +264,224 @@ public sealed class CrashAnalysisService
             // what a symbol server needs.
             result.FaultingModuleOffset = dump.ExceptionAddress!.Value - faulting.BaseAddress;
         }
-        else if (dump.ExceptionAddress is not null)
-        {
-            result.FaultingModuleOffset = dump.ExceptionAddress;
-        }
+        result.EvidenceWarnings.AddRange(dump.Warnings);
 
-        if (result.ProcessArchitecture == PeArchitecture.Unknown && faulting is not null)
-        {
-            result.ProcessArchitecture = PeBinaryParser.ReadArchitecture(faulting.Path);
-        }
+
 
         var modulePaths = dump.Modules
             .Select(m => (m.Name, m.Path, m.BaseAddress, m.SizeOfImage))
             .ToList();
 
-        PopulateModules(result, modulePaths, result.FaultingModuleName, result.ApplicationPath);
+        PopulateModules(result, modulePaths, result.FaultingModuleName, result.ApplicationPath,
+            dump.Modules.GroupBy(module => module.BaseAddress).ToDictionary(group => group.Key, group => group.First()));
         Complete(result, stopwatch.Elapsed);
         return result;
+    }
+
+    // ------------------------------------------------------------------ kernel dump (D6)
+
+    /// <summary>
+    /// Kernel dump analysis: the DUMP_HEADER64 gives the bugcheck and its four parameters. A
+    /// small (triage) dump also carries the loaded-driver list, so the faulting address can be
+    /// attributed to a driver without symbols. Other dump kinds are reported as header-only
+    /// instead of pretending a driver was identified.
+    /// </summary>
+    public CrashAnalysisResult AnalyzeKernelDump(string path)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        KernelDumpData dump = KernelDumpReader.Read(path);
+
+        if (!dump.IsValid || dump.BugCheckCode is null)
+        {
+            return Fail(path, "The kernel dump could not be parsed: " +
+                              (dump.Error ?? "unknown format error"));
+        }
+
+        var result = new CrashAnalysisResult
+        {
+            Success = true,
+            InputPath = path,
+            Source = CrashSourceKind.KernelDump,
+            EventType = "KernelDump",
+            ApplicationName = "Windows kernel",
+            ExceptionCode = dump.BugCheckCode,
+            ProcessArchitecture = dump.ProcessArchitecture,
+            DumpKindText = dump.DumpKindText,
+            KernelModuleCount = dump.Modules.Count,
+            KernelReaderNote = dump.TriageLayoutError ?? string.Empty,
+            KernelBuildText = "build " + dump.BuildNumber.ToString(CultureInfo.InvariantCulture) +
+                              "  ·  " + dump.NumberProcessors.ToString(CultureInfo.InvariantCulture) + " processor(s)"
+        };
+
+        foreach (ulong parameter in dump.BugCheckParameters)
+        {
+            result.BugCheckParameters.Add("0x" + parameter.ToString("X", CultureInfo.InvariantCulture));
+        }
+
+        BugCheckInfo? info = BugCheckKnowledgeBase.Resolve(dump.BugCheckCode.Value);
+
+        // Only a code whose documented parameter is an instruction address is attributed.
+        if (info?.FaultingParameterIndex is int index && index is >= 0 and < 4)
+        {
+            ulong address = dump.BugCheckParameters[index];
+            result.ExceptionAddress = address;
+
+            KernelDumpModule? faulting = KernelDumpReader.FindModule(dump.Modules, address);
+            if (faulting is not null)
+            {
+                result.FaultingModuleName = faulting.Name;
+                result.FaultingModuleBase = faulting.BaseAddress;
+                result.FaultingModuleOffset = address - faulting.BaseAddress;
+                result.FaultingModulePath = ResolveDriverPath(faulting.Name, dump.ProcessArchitecture);
+            }
+        }
+
+        PopulateKernelModules(result, dump);
+
+        foreach (KernelStackHit hit in dump.StackHits)
+        {
+            result.StackHits.Add(hit);
+        }
+
+        Complete(result, stopwatch.Elapsed);
+        return result;
+    }
+
+    /// <summary>
+    /// Maps the recorded driver list onto <see cref="CrashModuleInfo"/> rows. The driver file is
+    /// resolved under System32\drivers (then System32) and its PE header is validated on disk, so
+    /// a driver that was removed or replaced after the crash is visible.
+    /// </summary>
+    private static void PopulateKernelModules(CrashAnalysisResult result, KernelDumpData dump)
+    {
+        const int maxReported = 160;
+        int reported = 0;
+
+        foreach (KernelDumpModule module in dump.Modules
+                     .OrderByDescending(m => string.Equals(
+                         m.Name,
+                         result.FaultingModuleName,
+                         StringComparison.OrdinalIgnoreCase)))
+        {
+            if (reported++ >= maxReported)
+            {
+                break;
+            }
+
+            string driverPath = ResolveDriverPath(module.Name, dump.ProcessArchitecture);
+
+            bool exists = false;
+            long? fileSize = null;
+
+            if (!string.IsNullOrWhiteSpace(driverPath))
+            {
+                try
+                {
+                    var file = new FileInfo(driverPath);
+                    exists = file.Exists;
+                    if (exists)
+                    {
+                        fileSize = file.Length;
+                    }
+                }
+                catch
+                {
+                    exists = false;
+                }
+            }
+
+            PeArchitecture architecture = PeArchitecture.Unknown;
+            bool isValid = false;
+            string? imageError = null;
+
+            if (exists && fileSize > 0)
+            {
+                architecture = PeBinaryParser.ReadArchitecture(driverPath);
+                isValid = architecture != PeArchitecture.Unknown;
+                imageError = isValid ? null : "The PE header could not be read.";
+            }
+            else if (exists && fileSize == 0)
+            {
+                imageError = "The file is 0 bytes.";
+            }
+
+            bool isFaultingDriver = result.FaultingModuleBase is ulong recordedBase && module.BaseAddress == recordedBase;
+            PeImageInfo? diskImage = isFaultingDriver && exists ? PeBinaryParser.Parse(driverPath) : null;
+            bool diskIdentityVerified = diskImage is { IsValid: true } && module.TimeDateStamp != 0 &&
+                diskImage.TimeDateStamp == module.TimeDateStamp && diskImage.SizeOfImage == module.SizeOfImage;
+            result.Modules.Add(new CrashModuleInfo
+            {
+                Name = module.Name,
+                Path = driverPath,
+                BaseAddress = module.BaseAddress,
+                SizeOfImage = module.SizeOfImage,
+                IsFaulting = isFaultingDriver,
+                IsDiskIdentityVerified = diskIdentityVerified,
+                RecordedTimeDateStamp = module.TimeDateStamp,
+                CurrentTimeDateStamp = diskImage?.TimeDateStamp ?? 0,
+                CurrentSizeOfImage = diskImage?.SizeOfImage ?? 0,
+                Architecture = architecture,
+                FileExists = exists,
+                FileSizeBytes = fileSize,
+                IsValidImage = isValid,
+                ImageError = imageError,
+                IsSystemModule = true
+            });
+        }
+    }
+
+    /// <summary>
+    /// Resolves a driver image the way Windows keeps it: System32\drivers first, then the
+    /// architecture-matched system folder. Returns an empty string when it is not on disk.
+    /// </summary>
+    public static string ResolveDriverPath(string driverName, PeArchitecture architecture)
+    {
+        if (string.IsNullOrWhiteSpace(driverName))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            string fileName = Path.GetFileName(driverName.Trim());
+            string systemDirectory = architecture == PeArchitecture.X86
+                ? Environment.GetFolderPath(Environment.SpecialFolder.SystemX86)
+                : Environment.SystemDirectory;
+
+            if (string.IsNullOrWhiteSpace(systemDirectory))
+            {
+                return string.Empty;
+            }
+
+            string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+
+            var candidates = new List<string>
+            {
+                Path.Combine(systemDirectory, "drivers", fileName)
+            };
+
+            if (!string.IsNullOrWhiteSpace(windows) &&
+                !string.Equals(windows, systemDirectory, StringComparison.OrdinalIgnoreCase))
+            {
+                candidates.Add(Path.Combine(windows, "System32", "drivers", fileName));
+            }
+
+            candidates.Add(Path.Combine(systemDirectory, fileName));
+
+            foreach (string candidate in candidates)
+            {
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
+            }
+        }
+        catch
+        {
+            // A malformed driver name must not abort the analysis.
+        }
+
+        return string.Empty;
     }
 
     // ------------------------------------------------------------------ live monitor
@@ -288,6 +504,8 @@ public sealed class CrashAnalysisService
             InputPath = executablePath,
             Source = CrashSourceKind.LiveMonitor,
             EventType = "LaunchMonitor",
+            RawExitCode = launch.ExitCode is int raw ? unchecked((uint)raw) : null,
+            StillRunning = launch.StillRunning,
             ApplicationName = Path.GetFileName(executablePath),
             ApplicationPath = executablePath,
             ProcessArchitecture = PeBinaryParser.ReadArchitecture(executablePath),
@@ -310,10 +528,10 @@ public sealed class CrashAnalysisService
             result.Severity = "Info";
             result.Headline = launch.StillRunning
                 ? "Process is still running"
-                : "Exited successfully";
+                : launch.ExitCode == 0 ? "Exited successfully" : "Process exited";
             result.Diagnosis = launch.StillRunning
                 ? "No crash was captured inside the 10 second monitoring window."
-                : "The process exited with code 0.";
+                : "The process exited with raw code " + launch.ExitCode + "; no exception event was observed.";
             result.Suggestion = "CrashFix only records crashes. If the application fails later, analyze the generated .dmp or Report.wer file.";
             result.Recommendations.Add("Nothing to fix: the launch produced no crash signature.");
             result.Duration = stopwatch.Elapsed;
@@ -334,7 +552,9 @@ public sealed class CrashAnalysisService
         CrashAnalysisResult result,
         List<(string Name, string Path, ulong Base, uint Size)> modules,
         string faultingModuleName,
-        string applicationPath)
+        string applicationPath,
+        IReadOnlyDictionary<ulong, MiniDumpModule>? timestamps = null,
+        ISet<string>? recordedPaths = null)
     {
         string applicationDirectory = string.Empty;
         try
@@ -362,8 +582,12 @@ public sealed class CrashAnalysisService
 
         foreach (var module in ordered)
         {
-            bool isFaulting = !string.IsNullOrWhiteSpace(faultingModuleName) &&
-                              string.Equals(module.Name, faultingModuleName, StringComparison.OrdinalIgnoreCase);
+            bool isFaulting = result.Source == CrashSourceKind.MiniDump
+                ? result.FaultingModuleBase is ulong faultBase && module.Base == faultBase &&
+                  string.Equals(module.Path, result.FaultingModulePath, StringComparison.OrdinalIgnoreCase)
+                : !string.IsNullOrWhiteSpace(faultingModuleName) &&
+                  string.Equals(module.Name, faultingModuleName, StringComparison.OrdinalIgnoreCase) &&
+                  modules.Count(candidate => string.Equals(candidate.Name, faultingModuleName, StringComparison.OrdinalIgnoreCase)) == 1;
 
             CrashModuleInfo info = InspectModule(
                 module.Name,
@@ -374,8 +598,29 @@ public sealed class CrashAnalysisService
                 applicationDirectory,
                 result.ProcessArchitecture);
 
+            MiniDumpModule? recorded = timestamps?.GetValueOrDefault(module.Base);
+            uint recordedStamp = recorded?.TimeDateStamp ?? 0;
+            string recordedVersion = recorded?.FileVersion ?? (isFaulting ? result.FaultingModuleVersion : string.Empty);
+            bool matchedIdentity = result.Source == CrashSourceKind.MiniDump && recordedStamp != 0 &&
+                info.IsValidImage && info.CurrentTimeDateStamp == recordedStamp && info.CurrentSizeOfImage == module.Size &&
+                (string.IsNullOrWhiteSpace(recordedVersion) || string.Equals(recordedVersion, info.CurrentVersion, StringComparison.Ordinal));
+            if (result.Source == CrashSourceKind.WerReport && isFaulting && recordedPaths?.Contains(module.Path) == true &&
+                result.FaultingModuleTimeDateStamp is uint werStamp && werStamp != 0 && info.IsValidImage &&
+                info.CurrentTimeDateStamp == werStamp && !string.IsNullOrWhiteSpace(recordedVersion))
+            {
+                recordedStamp = werStamp;
+                matchedIdentity = string.Equals(recordedVersion, info.CurrentVersion, StringComparison.Ordinal);
+            }
+            // WER often records no module timestamp/size. A basename or current file alone is not identity proof.
+            if (isFaulting && result.Source == CrashSourceKind.WerReport) result.FaultingModulePath = module.Path;
             result.Modules.Add(new CrashModuleInfo
             {
+                RecordedVersion = recordedVersion,
+                CurrentVersion = info.CurrentVersion,
+                IsDiskIdentityVerified = matchedIdentity,
+                RecordedTimeDateStamp = recordedStamp,
+                CurrentTimeDateStamp = info.CurrentTimeDateStamp,
+                CurrentSizeOfImage = info.CurrentSizeOfImage,
                 Name = isFaulting && string.IsNullOrWhiteSpace(info.Name) ? faultingModuleName : info.Name,
                 Path = info.Path,
                 BaseAddress = info.BaseAddress,
@@ -447,6 +692,8 @@ public sealed class CrashAnalysisService
         bool isValid = false;
         string? imageError = null;
         bool isManaged = false;
+        uint currentStamp = 0, currentImageSize = 0;
+        string currentVersion = string.Empty;
 
         if (!fileExists || string.IsNullOrWhiteSpace(path))
         {
@@ -467,6 +714,14 @@ public sealed class CrashAnalysisService
             isValid = image.IsValid;
             imageError = image.Error;
             isManaged = image.IsManaged;
+            try
+            {
+                var version = FileVersionInfo.GetVersionInfo(path);
+                currentVersion = $"{version.FileMajorPart}.{version.FileMinorPart}.{version.FileBuildPart}.{version.FilePrivatePart}";
+            }
+            catch { }
+            currentStamp = image.TimeDateStamp;
+            currentImageSize = image.SizeOfImage;
 
             if (image.FileSize > 0)
             {
@@ -494,6 +749,9 @@ public sealed class CrashAnalysisService
 
         return new CrashModuleInfo
         {
+            CurrentVersion = currentVersion,
+            CurrentTimeDateStamp = currentStamp,
+            CurrentSizeOfImage = currentImageSize,
             Name = string.IsNullOrWhiteSpace(name) ? Path.GetFileName(path) : name,
             Path = path,
             BaseAddress = baseAddress,
@@ -514,6 +772,30 @@ public sealed class CrashAnalysisService
     private static void Complete(CrashAnalysisResult result, TimeSpan duration)
     {
         result.Duration = duration;
+        if (result.IsPartial)
+            AddFinding(result, new CrashFinding { Code = "PartialDumpEvidence", Severity = "Warning",
+                Title = "Dump analysis is partial", Detail = string.Join("; ", result.EvidenceWarnings) });
+
+        if (result.Source == CrashSourceKind.KernelDump)
+        {
+            BugCheckInfo? bugCheck = result.ExceptionCode is null
+                ? null
+                : BugCheckKnowledgeBase.Resolve(result.ExceptionCode.Value);
+
+            result.ExceptionName = bugCheck?.Name ?? "Unrecognized bugcheck code";
+            result.Category = "Kernel";
+            result.Headline = bugCheck?.Headline ?? "Kernel bug check recorded";
+            result.Diagnosis = bugCheck?.Diagnosis ??
+                               "The kernel stopped with a bugcheck code that CoreFixKit does not describe. " +
+                               "The four parameters are reported verbatim.";
+            result.Suggestion = bugCheck?.Suggestion ??
+                                "Look the bugcheck code and its parameters up in Microsoft's bug check reference.";
+            result.Severity = bugCheck?.Severity ?? "Error";
+
+            BuildFindings(result, null);
+            BuildRecommendations(result);
+            return;
+        }
 
         CrashCodeInfo? info = result.ExceptionCode is null
             ? null
@@ -534,12 +816,24 @@ public sealed class CrashAnalysisService
             result.Category = info.Category;
         }
 
-        BuildFindings(result, info);
+        if (result.Source != CrashSourceKind.LiveMonitor) BuildFindings(result, info);
         BuildRecommendations(result);
+        if (result.IsPartial) result.Headline = "Partial evidence: " + result.Headline;
+        if (result.Source == CrashSourceKind.LiveMonitor)
+        {
+            result.Headline = "Process exit status observed: " + result.ExceptionCodeText;
+            result.Diagnosis = "The exit code matches a known failure status. It does not establish an observed exception. " + result.Diagnosis;
+        }
     }
 
     private static void BuildFindings(CrashAnalysisResult result, CrashCodeInfo? info)
     {
+        if (result.Source == CrashSourceKind.KernelDump)
+        {
+            BuildKernelFindings(result);
+            return;
+        }
+
         CrashModuleInfo? faulting = result.Modules.FirstOrDefault(m => m.IsFaulting);
 
         if (faulting is not null)
@@ -547,7 +841,17 @@ public sealed class CrashAnalysisService
             string subject = faulting.Name;
             string location = string.IsNullOrWhiteSpace(faulting.Path) ? "(path unknown)" : faulting.Path;
 
-            if (!faulting.FileExists)
+            if (!faulting.IsDiskIdentityVerified)
+            {
+                AddFinding(result, new CrashFinding
+                {
+                    Code = "HistoricalModuleIdentityUnverified", Severity = "Warning",
+                    Title = "The recorded module and current file could not be matched", Subject = subject,
+                    Detail = "Recorded fault: " + subject + ". " + faulting.DiskIdentityText + " " + faulting.EvidenceText,
+                    Remediation = "Use a matching archived binary or symbols before attributing this crash to today's file."
+                });
+            }
+            else if (!faulting.FileExists)
             {
                 AddFinding(result, new CrashFinding
                 {
@@ -602,7 +906,7 @@ public sealed class CrashAnalysisService
                 });
             }
 
-            if (faulting.IsLocalOverlay && !string.IsNullOrWhiteSpace(faulting.ShadowedSystemPath))
+            if (faulting.IsDiskIdentityVerified && faulting.IsLocalOverlay && !string.IsNullOrWhiteSpace(faulting.ShadowedSystemPath))
             {
                 AddFinding(result, new CrashFinding
                 {
@@ -617,7 +921,7 @@ public sealed class CrashAnalysisService
                 });
             }
 
-            if (faulting.IsSystemModule && faulting.FileExists && faulting.IsValidImage)
+            if (faulting.IsDiskIdentityVerified && faulting.IsSystemModule && faulting.FileExists && faulting.IsValidImage)
             {
                 AddFinding(result, new CrashFinding
                 {
@@ -649,7 +953,7 @@ public sealed class CrashAnalysisService
 
         // Every other application-folder module is a shadowing suspect in its own right.
         foreach (CrashModuleInfo module in result.Modules
-                     .Where(m => !m.IsFaulting && m.IsLocalOverlay)
+                     .Where(m => !m.IsFaulting && m.IsDiskIdentityVerified && m.IsLocalOverlay)
                      .Where(m => !m.FileExists || m.FileSizeBytes == 0 || !m.IsValidImage ||
                                  (m.Architecture != PeArchitecture.Unknown &&
                                   result.ProcessArchitecture != PeArchitecture.Unknown &&
@@ -743,6 +1047,201 @@ public sealed class CrashAnalysisService
         }
     }
 
+    /// <summary>
+    /// Kernel-dump findings. Unlike an application crash there is no redistributable to install:
+    /// the actionable evidence is the bugcheck parameter that points at an instruction, the
+    /// driver that owns it, and whether the dump even carried a driver list.
+    /// </summary>
+    private static void BuildKernelFindings(CrashAnalysisResult result)
+    {
+        BugCheckInfo? info = result.ExceptionCode is null
+            ? null
+            : BugCheckKnowledgeBase.Resolve(result.ExceptionCode.Value);
+
+        CrashModuleInfo? faulting = result.Modules.FirstOrDefault(m => m.IsFaulting);
+
+        if (info is null)
+        {
+            AddFinding(result, new CrashFinding
+            {
+                Code = "KernelBugCheckUnknown",
+                Severity = "Info",
+                Title = "Bugcheck code is not in CoreFixKit's table",
+                Detail = result.ExceptionCodeText +
+                         " is not described in the bundled bugcheck knowledge base. The four parameters are " +
+                         "reported verbatim so they can be matched against Microsoft's reference.",
+                Remediation = "Search the code and parameters in Microsoft's bug check reference, then check the driver " +
+                              "or hardware they identify."
+            });
+        }
+        else if (info.FaultingParameterIndex is null)
+        {
+            AddFinding(result, new CrashFinding
+            {
+                Code = "KernelNoFaultAddress",
+                Severity = "Info",
+                Title = "This bugcheck carries no faulting instruction address",
+                Subject = info.Name,
+                Detail = info.Name + " records state (power request, process, error record or watchdog context) instead of an " +
+                         "instruction address, so no driver can be attributed from the dump header alone. Reporting one would be a guess.",
+                Remediation = "Follow the bugcheck-specific guidance, and enable Driver Verifier plus a small memory dump to " +
+                              "capture the next occurrence with a full driver list."
+            });
+        }
+
+        if (faulting is not null)
+        {
+            string location = string.IsNullOrWhiteSpace(faulting.Path) ? "(file not found on disk)" : faulting.Path;
+            string address = result.ExceptionAddress is null ? "the faulting address" : "0x" + result.ExceptionAddress.Value.ToString("X");
+            string stack = result.StackHits.Count == 0
+                ? string.Empty
+                : " The kernel stack also points into: " +
+                  string.Join(", ", result.StackHits.Take(6).Select(hit => hit.Text)) + ".";
+
+            if (!faulting.IsDiskIdentityVerified)
+            {
+                AddFinding(result, new CrashFinding { Code = "KernelDiskIdentityUnverified", Severity = "Warning",
+                    Title = "Recorded driver range; current disk identity unverified", Subject = faulting.Name,
+                    Detail = faulting.Name + " contained " + address + " in the dump. Today's file was not matched to its recorded identity." });
+            }
+            else if (!faulting.FileExists)
+            {
+                AddFinding(result, new CrashFinding
+                {
+                    Code = "FaultingDriverMissing",
+                    Severity = "Error",
+                    Title = "The faulting driver is no longer on disk",
+                    Subject = faulting.Name,
+                    Detail = faulting.Name + " owned " + address + " at crash time, but no copy exists at " + location +
+                             ". The driver was removed, rolled back or renamed after the crash. " + stack,
+                    Remediation = "Reinstall the component that ships " + faulting.Name + ", or roll back the driver update that removed it."
+                });
+            }
+            else if (faulting.FileSizeBytes == 0 || !faulting.IsValidImage)
+            {
+                AddFinding(result, new CrashFinding
+                {
+                    Code = "FaultingDriverCorrupt",
+                    Severity = "Error",
+                    Title = "The faulting driver image is damaged",
+                    Subject = faulting.Name,
+                    Detail = faulting.Name + " at " + location + " is " +
+                             (faulting.FileSizeBytes == 0 ? "0 bytes" : "not a readable PE image") +
+                             (string.IsNullOrWhiteSpace(faulting.ImageError) ? "." : " (" + faulting.ImageError + ").") +
+                             " A damaged driver image loaded in kernel mode can trigger the bugcheck directly.",
+                    Remediation = "Reinstall the driver package, run sfc /scannow and DISM /RestoreHealth, then retest."
+                });
+            }
+            else
+            {
+                AddFinding(result, new CrashFinding
+                {
+                    Code = "FaultingDriver",
+                    Severity = "Error",
+                    Title = "Faulting driver: " + faulting.Name,
+                    Subject = faulting.Name,
+                    Detail = "The faulting address " + address + " falls inside " + faulting.Name +
+                             (result.FaultingModuleOffset is null
+                                 ? string.Empty
+                                 : " at +0x" + result.FaultingModuleOffset.Value.ToString("X")) +
+                             " (base 0x" + (result.FaultingModuleBase ?? 0).ToString("X") + "). The file on disk is a valid " +
+                             faulting.ArchitectureText + " PE image matching the recorded metadata. The instruction address identifies the executing code; " +
+                             "symbols and stack evidence are needed to establish the underlying cause." + stack,
+                    Remediation = "Update or roll back " + faulting.Name + ". If it is a Microsoft driver, run sfc /scannow, " +
+                                  "DISM /RestoreHealth and Windows Memory Diagnostic; if it is a third-party driver, install the " +
+                                  "vendor's current release and enable Driver Verifier to confirm it."
+                });
+            }
+        }
+        else if (info?.FaultingParameterIndex is not null)
+        {
+            AddFinding(result, new CrashFinding
+            {
+                Code = "KernelFaultAddressUnmapped",
+                Severity = "Warning",
+                Title = "No loaded driver owns the faulting address",
+                Detail = "The faulting instruction address is not inside any driver recorded in this dump. That happens " +
+                         "when the code was already unloaded, ran from pool, or the recorded driver list is incomplete.",
+                Remediation = "Enable Driver Verifier and small memory dumps, reproduce the crash, and check the storage and " +
+                              "memory health before replacing drivers."
+            });
+        }
+
+        if (result.KernelModuleCount == 0)
+        {
+            if (!string.IsNullOrWhiteSpace(result.KernelReaderNote))
+            {
+                AddFinding(result, new CrashFinding
+                {
+                    Code = "KernelDriverListUnreadable",
+                    Severity = "Warning",
+                    Title = "The dump driver list could not be read",
+                    Detail = result.KernelReaderNote +
+                             " The bugcheck code and its parameters were still read from the dump header, but driver attribution " +
+                             "is withheld rather than guessed.",
+                    Remediation = "Analyze the dump with WinDbg (!analyze -v) for a symbol-resolved stack, and configure small " +
+                                  "memory dumps so future crashes carry a readable driver list."
+                });
+            }
+            else
+            {
+                AddFinding(result, new CrashFinding
+                {
+                    Code = "KernelDriverListUnavailable",
+                    Severity = "Info",
+                    Title = "This dump does not carry a driver list",
+                    Detail = "This is a " + (string.IsNullOrWhiteSpace(result.DumpKindText) ? "kernel memory dump" : result.DumpKindText) +
+                             ". The bugcheck and its parameters are read from the dump header, but the loaded-driver list is only " +
+                             "stored in a small memory dump (triage), so no driver can be named from this file.",
+                    Remediation = "Set 'Small memory dump' in System Properties > Advanced > Startup and Recovery so the next " +
+                                  "bugcheck writes a dump CoreFixKit can attribute to a driver."
+                });
+            }
+        }
+
+        if (result.ExceptionCode == 0x00000124)
+        {
+            AddFinding(result, new CrashFinding
+            {
+                Code = "WheaHardwareError",
+                Severity = "Error",
+                Title = "Hardware reported an uncorrectable error",
+                Detail = "WHEA_UNCORRECTABLE_ERROR is not a software fault: the processor, memory controller, cache or a PCIe " +
+                         "device reported an error it could not correct. Overclocking and unstable power delivery are the most " +
+                         "common causes on a machine that was previously stable.",
+                Remediation = "Load BIOS/UEFI defaults, disable XMP/EXPO and overclocking, run Windows Memory Diagnostic and a " +
+                              "CPU/GPU stress test, and review WHEA-Logger events for the failing component."
+            });
+        }
+
+        if (result.ExceptionCode == 0x0000009F)
+        {
+            AddFinding(result, new CrashFinding
+            {
+                Code = "PowerTransitionBlocked",
+                Severity = "Warning",
+                Title = "A device blocked a power transition",
+                Detail = "The parameters point at the power request and the device object that did not complete the transition " +
+                         "in time. The blocked device is identified by the driver that owns that object.",
+                Remediation = "Update chipset, network, storage and GPU drivers, disable fast startup, and run powercfg /energy " +
+                              "to see which device reports a power-state problem."
+            });
+        }
+
+        if (result.Findings.Count == 0)
+        {
+            AddFinding(result, new CrashFinding
+            {
+                Code = "KernelNoActionableFinding",
+                Severity = "Info",
+                Title = "No defective driver was identified",
+                Detail = "The dump was parsed successfully and no driver image on disk is missing, damaged or " +
+                         "architecture-incompatible. The bugcheck-specific guidance above remains the next step.",
+                Remediation = "Enable Driver Verifier and small memory dumps to catch the next occurrence with full attribution."
+            });
+        }
+    }
+
     private static void BuildRecommendations(CrashAnalysisResult result)
     {
         void Add(string? text)
@@ -779,6 +1278,24 @@ public sealed class CrashAnalysisService
         {
             Add("Enable local dump collection (HKLM\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\LocalDumps) " +
                 "to capture a .dmp for the next occurrence and get exact module offsets.");
+        }
+
+        if (result.Source == CrashSourceKind.KernelDump)
+        {
+            if (result.KernelModuleCount == 0)
+            {
+                Add("Configure System Properties > Advanced > Startup and Recovery to write a small memory dump " +
+                    "(C:\\Windows\\Minidump) so the next bugcheck includes the loaded-driver list.");
+            }
+
+            Add("Reproduce the bugcheck with Driver Verifier enabled for third-party drivers; the verifier names the " +
+                "driver that violates its contract instead of leaving only a stop code.");
+
+            if (result.ExceptionCode == 0x00000124)
+            {
+                Add("Reset BIOS/UEFI to defaults, disable XMP/EXPO and overclocking, then run Windows Memory Diagnostic " +
+                    "and review WHEA-Logger events before replacing any hardware.");
+            }
         }
     }
 

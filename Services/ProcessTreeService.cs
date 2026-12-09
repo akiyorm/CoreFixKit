@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using WhyCantIDelete.Interop;
@@ -236,11 +236,13 @@ public static class ProcessTreeService
     internal static void CollectDescendants(int rootPid, Dictionary<int, ProcessNode> nodes, HashSet<int> output)
     {
         var queue = new Queue<int>();
+        var visited = new HashSet<int>();
         queue.Enqueue(rootPid);
 
         while (queue.Count > 0)
         {
             int current = queue.Dequeue();
+            if (!visited.Add(current)) continue;
             if (!nodes.TryGetValue(current, out ProcessNode? node))
             {
                 continue;
@@ -272,185 +274,110 @@ public static class ProcessTreeService
         }
     }
 
-    public static async Task<OperationOutcome> KillProcessTreeAsync(IEnumerable<int> lockingPids, string targetPath)
+    public sealed class TerminationPlan
     {
-        return await Task.Run(() =>
+        public IReadOnlyList<ProcessNode> Processes { get; }
+        public string? Error { get; }
+        public string Description => Error ?? string.Join(Environment.NewLine,
+            Processes.Select(node => $"{node.Name} (PID {node.Pid}) — {node.ImagePath}"));
+
+        internal TerminationPlan(IEnumerable<ProcessNode> nodes, string? error = null)
         {
-            NativeMethods.TryEnableSeDebugPrivilege();
-            ProcessTreeResult tree = BuildProcessTree(lockingPids, targetPath);
-            var details = new List<string>(tree.Details);
+            Processes = Array.AsReadOnly(nodes.ToArray());
+            Error = error;
+        }
+    }
 
-            if (tree.Pids.Count == 0)
-            {
-                return OperationOutcome.Fail("No safe, non-protected process could be resolved for termination.", 0);
-            }
+    public static TerminationPlan PrepareTermination(IEnumerable<LockedProcessInfo> owners)
+        => PrepareTermination(owners, EnumerateProcessNodes());
 
-            // Suspend first
-            foreach (int pid in tree.Pids)
-            {
-                TrySuspend(pid, details);
-            }
+    internal static TerminationPlan PrepareTermination(IEnumerable<LockedProcessInfo> owners,
+        Dictionary<int, ProcessNode> nodes)
+    {
+        var selected = new HashSet<int>();
+        foreach (LockedProcessInfo owner in owners)
+        {
+            if (owner.IsProtected || owner.StartTimeUtc is null ||
+                !nodes.TryGetValue(owner.ProcessId, out ProcessNode? node) ||
+                node.CreationTimeTicks <= 0 ||
+                owner.StartTimeUtc.Value.ToFileTimeUtc() != node.CreationTimeTicks ||
+                !IsSafeTargetProcess(node))
+                return new TerminationPlan(Array.Empty<ProcessNode>(), "Lock owner identity changed or is unverified. Rescan the target.");
+            // The approved scope starts at each actual lock owner. Shared install directories
+            // alone do not justify terminating its parent or siblings.
+            CollectDescendants(node.Pid, nodes, selected);
+        }
+        if (selected.Count == 0)
+            return new TerminationPlan(Array.Empty<ProcessNode>(), "No verified process is available for termination.");
+        if (selected.Any(pid => nodes[pid].CreationTimeTicks <= 0))
+            return new TerminationPlan(Array.Empty<ProcessNode>(), "A descendant's identity is unavailable. Rescan the target.");
+        return new TerminationPlan(selected.Select(pid => nodes[pid]).OrderBy(node => node.Pid));
+    }
 
-            int terminated = 0;
+    public static Task<OperationOutcome> KillProcessTreeAsync(IEnumerable<int> lockingPids, string targetPath)
+        => Task.FromResult(OperationOutcome.Fail("A verified process identity and approved termination plan are required. Rescan the target."));
+
+    public static Task<OperationOutcome> KillProcessTreeAsync(TerminationPlan plan)
+        => Task.Run(() =>
+        {
+            if (plan.Error is not null) return OperationOutcome.Fail(plan.Error);
+            var opened = new List<VerifiedProcess>();
+            var details = new List<string>();
             var failures = new List<string>();
-            bool sawAccessDenied = false;
-
-            foreach (int pid in tree.Pids)
+            int terminated = 0;
+            bool requiresAdministrator = false;
+            try
             {
-                if (TryTerminateAndWait(pid, details, out string failure, out int lastError))
+                // Validate and open the entire approved scope before the first suspension.
+                foreach (ProcessNode node in plan.Processes)
+                    opened.Add(VerifiedProcess.Open(node.Pid, node.CreationTimeTicks,
+                        NativeMethods.PROCESS_TERMINATE | NativeMethods.PROCESS_SUSPEND_RESUME,
+                        expectedParentPid: node.ParentPid));
+                foreach (VerifiedProcess process in opened) process.Suspend();
+                foreach (VerifiedProcess process in opened)
                 {
-                    terminated++;
-                }
-                else if (!string.IsNullOrWhiteSpace(failure))
-                {
-                    failures.Add(failure);
-                    if (lastError == NativeMethods.ERROR_ACCESS_DENIED)
+                    if (!process.RequestTermination())
                     {
-                        sawAccessDenied = true;
+                        failures.Add($"PID {process.Pid}: termination was rejected.");
+                        continue;
                     }
+                    if (NativeMethods.WaitForSingleObject(process.Handle, 3000) != NativeMethods.WAIT_OBJECT_0)
+                    {
+                        failures.Add($"PID {process.Pid}: exit is still unconfirmed.");
+                        continue;
+                    }
+                    terminated++;
+                    details.Add($"PID {process.Pid}: exit confirmed.");
+                    if (!ActionLog.Default.Record(ActionKinds.ProcessKill, $"PID {process.Pid}", "Verified process exit confirmed."))
+                        details.Add($"PID {process.Pid}: exit confirmed, but journal write failed.");
                 }
             }
-
-            if (failures.Count == 0)
+            catch (Exception ex)
             {
-                var ok = OperationOutcome.Ok($"Terminated {terminated} process(es) in the target process tree.", terminated);
-                ok.Details.AddRange(details);
-                return ok;
+                failures.Add(ex.Message);
+                requiresAdministrator = ex is System.ComponentModel.Win32Exception { NativeErrorCode: NativeMethods.ERROR_ACCESS_DENIED }
+                    && !ProcessInspector.IsAdministrator;
             }
-
-            bool requiresRestart = sawAccessDenied && !ProcessInspector.IsAdministrator;
-            string message = requiresRestart
-                ? "Administrator privileges are required to terminate this elevated/system-session process"
-                : $"Terminated {terminated} process(es), but {failures.Count} process(es) could not be terminated. " +
-                  "Protected/anti-cheat/PPL processes may require Schedule Reboot Delete.";
-
+            finally
+            {
+                foreach (VerifiedProcess process in opened)
+                {
+                    if (!process.Resume()) failures.Add($"PID {process.Pid}: resume failed; the process may remain suspended.");
+                    process.Dispose();
+                }
+            }
             var outcome = new OperationOutcome
             {
-                Success = false,
+                Success = failures.Count == 0,
                 AffectedCount = terminated,
-                Message = message,
-                RequiresRestartAsAdmin = requiresRestart
+                RequiresRestartAsAdmin = requiresAdministrator,
+                Message = $"Confirmed {terminated} process exit(s). " + string.Join(" ", failures) +
+                    (details.Any(detail => detail.Contains("journal write failed", StringComparison.Ordinal)) ? " Journal records could not all be saved." : "")
             };
             outcome.Details.AddRange(details);
             outcome.Details.AddRange(failures);
             return outcome;
-        }).ConfigureAwait(false);
-    }
-
-    private static void TrySuspend(int pid, List<string>? details)
-    {
-        IntPtr handle = OpenBest(pid, NativeMethods.PROCESS_SUSPEND_RESUME | NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION);
-        if (handle == IntPtr.Zero)
-        {
-            return;
-        }
-
-        try
-        {
-            _ = NativeMethods.NtSuspendProcess(handle);
-            details?.Add($"Suspended PID {pid}.");
-        }
-        catch { }
-        finally
-        {
-            NativeMethods.CloseHandle(handle);
-        }
-    }
-
-    private static bool TryTerminateAndWait(int pid, List<string> details, out string failure, out int lastError)
-    {
-        failure = string.Empty;
-        lastError = 0;
-
-        IntPtr handle = NativeMethods.OpenProcess(
-            NativeMethods.PROCESS_TERMINATE | NativeMethods.SYNCHRONIZE | NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION,
-            false,
-            pid);
-
-        if (handle == IntPtr.Zero)
-        {
-            int err = Marshal.GetLastWin32Error();
-            handle = NativeMethods.OpenProcess(NativeMethods.PROCESS_TERMINATE | NativeMethods.SYNCHRONIZE, false, pid);
-            if (handle == IntPtr.Zero)
-            {
-                lastError = err != 0 ? err : Marshal.GetLastWin32Error();
-                failure = $"PID {pid}: cannot open for terminate ({NativeMethods.FormatWin32Error(lastError)}).";
-                return false;
-            }
-        }
-
-        try
-        {
-            bool terminated = NativeMethods.TerminateProcess(handle, 1);
-            int err = Marshal.GetLastWin32Error();
-
-            if (!terminated)
-            {
-                lastError = err;
-                int nt = NativeMethods.NtTerminateProcess(handle, 1);
-                if (nt < 0)
-                {
-                    // Last resort: taskkill /F /T
-                    if (!TryTaskKill(pid))
-                    {
-                        failure = $"PID {pid}: termination failed ({NativeMethods.FormatWin32Error(err)} / NTSTATUS 0x{nt:X8}).";
-                        return false;
-                    }
-
-                    terminated = true;
-                }
-                else
-                {
-                    terminated = true;
-                    lastError = 0;
-                }
-            }
-
-            uint wait = NativeMethods.WaitForSingleObject(handle, 3000);
-            details.Add(wait == NativeMethods.WAIT_OBJECT_0
-                ? $"PID {pid}: terminated and kernel wait completed."
-                : $"PID {pid}: termination requested (wait result 0x{wait:X}).");
-
-            return true;
-        }
-        finally
-        {
-            NativeMethods.CloseHandle(handle);
-        }
-    }
-
-    private static bool TryTaskKill(int pid)
-    {
-        try
-        {
-            var psi = new ProcessStartInfo
-            {
-                FileName = "taskkill.exe",
-                Arguments = $"/F /T /PID {pid}",
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-
-            using Process? p = Process.Start(psi);
-            if (p is null) return false;
-            p.WaitForExit(5000);
-            return p.ExitCode == 0;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private static IntPtr OpenBest(int pid, uint desiredAccess)
-    {
-        IntPtr h = NativeMethods.OpenProcess(desiredAccess, false, pid);
-        if (h != IntPtr.Zero) return h;
-        h = NativeMethods.OpenProcess(NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-        return h;
-    }
+        });
 
     private static string NormalizeName(string? name)
     {

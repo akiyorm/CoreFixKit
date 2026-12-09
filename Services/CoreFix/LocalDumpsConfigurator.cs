@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using Microsoft.Win32;
@@ -57,6 +57,16 @@ public sealed class LocalDumpsStatus
 /// </summary>
 public static class LocalDumpsConfigurator
 {
+    public static event Action? ConfigurationChanged;
+    private static void NotifyConfigurationChanged()
+    {
+        if (ConfigurationChanged is not { } handlers) return;
+        foreach (Action handler in handlers.GetInvocationList())
+            try { handler(); } catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("LocalDumps watcher refresh: {0}", ex.Message); }
+    }
+
+    private const string OwnershipKeyPath = @"SOFTWARE\CoreFixKit\ManagedLocalDumps";
+
     internal const string GlobalKeyPath = @"SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps";
 
     /// <summary><c>MiniDumpNormal</c>: module list, exception record and system info without full memory.</summary>
@@ -142,16 +152,41 @@ public static class LocalDumpsConfigurator
 
         try
         {
-            using RegistryKey key = Registry.LocalMachine.CreateSubKey(GlobalKeyPath, writable: true)
-                ?? throw new InvalidOperationException("The LocalDumps key could not be opened.");
-
-            foreach (RegistryValueSpec spec in BuildValueSpecs(folder, RecommendedDumpType, RecommendedDumpCount))
+            using var mutex = new Mutex(false, @"Global\CoreFixKit-LocalDumps");
+            bool acquired;
+            try { acquired = mutex.WaitOne(TimeSpan.FromSeconds(10)); }
+            catch (AbandonedMutexException) { acquired = true; }
+            if (!acquired) return OperationOutcome.Fail("Another LocalDumps operation is in progress.");
+            try
             {
-                key.SetValue(spec.Name, spec.Value, spec.Kind);
-            }
+                using RegistryKey key = Registry.LocalMachine.CreateSubKey(GlobalKeyPath, writable: true)
+                    ?? throw new InvalidOperationException("The LocalDumps key could not be opened.");
+                using RegistryKey? owned = Registry.LocalMachine.OpenSubKey(OwnershipKeyPath);
+                if (owned is not null)
+                    return OperationOutcome.Fail("CoreFixKit already manages a LocalDumps configuration. Disable it before changing the folder.");
+                if (BuildValueSpecs(folder, RecommendedDumpType, RecommendedDumpCount).Any(spec =>
+                    key.GetValueNames().Contains(spec.Name, StringComparer.OrdinalIgnoreCase)))
+                    return OperationOutcome.Fail("Existing WER configuration belongs to another setup and has been preserved.");
 
-            return OperationOutcome.Ok(
-                "Local dump collection enabled. The next crash will write a dump to " + folder + ".");
+                using RegistryKey state = Registry.LocalMachine.CreateSubKey(OwnershipKeyPath, writable: true)
+                    ?? throw new InvalidOperationException("Could not record LocalDumps ownership.");
+                state.SetValue("DumpFolder", folder, RegistryValueKind.String);
+                state.Flush();
+                try
+                {
+                    foreach (RegistryValueSpec spec in BuildValueSpecs(folder, RecommendedDumpType, RecommendedDumpCount))
+                        key.SetValue(spec.Name, spec.Value, spec.Kind);
+                }
+                catch
+                {
+                    RemoveOwnedValues(key, folder);
+                    Registry.LocalMachine.DeleteSubKey(OwnershipKeyPath, throwOnMissingSubKey: false);
+                    throw;
+                }
+                NotifyConfigurationChanged();
+                return OperationOutcome.Ok("Local dump collection enabled. The next crash will write a dump to " + folder + ".");
+            }
+            finally { mutex.ReleaseMutex(); }
         }
         catch (UnauthorizedAccessException)
         {
@@ -168,7 +203,7 @@ public static class LocalDumpsConfigurator
         }
     }
 
-    /// <summary>Removes the machine-wide LocalDumps key. Existing dump files are kept.</summary>
+    /// <summary>Removes only unchanged global values installed by CoreFixKit.</summary>
     public static OperationOutcome Disable()
     {
         if (!ProcessInspector.IsAdministrator)
@@ -183,8 +218,33 @@ public static class LocalDumpsConfigurator
 
         try
         {
-            Registry.LocalMachine.DeleteSubKeyTree(GlobalKeyPath, throwOnMissingSubKey: false);
-            return OperationOutcome.Ok("Local dump collection disabled. Existing dump files were kept.");
+            using var mutex = new Mutex(false, @"Global\CoreFixKit-LocalDumps");
+            bool acquired;
+            try { acquired = mutex.WaitOne(TimeSpan.FromSeconds(10)); }
+            catch (AbandonedMutexException) { acquired = true; }
+            if (!acquired) return OperationOutcome.Fail("Another LocalDumps operation is in progress.");
+            try
+            {
+                using RegistryKey? state = Registry.LocalMachine.OpenSubKey(OwnershipKeyPath);
+                if (state?.GetValue("DumpFolder") is not string managedFolder)
+                    return OperationOutcome.Fail("CoreFixKit does not own the current WER settings. They have been preserved.");
+                using (RegistryKey? key = Registry.LocalMachine.OpenSubKey(GlobalKeyPath, writable: true))
+                {
+                    if (key is not null) RemoveOwnedValues(key, managedFolder);
+                }
+                Registry.LocalMachine.DeleteSubKey(OwnershipKeyPath, throwOnMissingSubKey: false);
+                using (RegistryKey? key = Registry.LocalMachine.OpenSubKey(GlobalKeyPath))
+                {
+                    if (key is null || key.ValueCount != 0 || key.SubKeyCount != 0)
+                        NotifyConfigurationChanged();
+                        return OperationOutcome.Ok("CoreFixKit's dump settings removed. Other WER configuration was preserved.");
+                }
+                // DeleteSubKey refuses a key containing application-specific subkeys.
+                Registry.LocalMachine.DeleteSubKey(GlobalKeyPath, throwOnMissingSubKey: false);
+                NotifyConfigurationChanged();
+                return OperationOutcome.Ok("Local dump collection disabled. Existing dump files were kept.");
+            }
+            finally { mutex.ReleaseMutex(); }
         }
         catch (UnauthorizedAccessException)
         {
@@ -198,6 +258,16 @@ public static class LocalDumpsConfigurator
         catch (Exception ex)
         {
             return OperationOutcome.Fail("Local dump collection could not be disabled: " + ex.Message);
+        }
+    }
+
+    private static void RemoveOwnedValues(RegistryKey key, string folder)
+    {
+        foreach (RegistryValueSpec spec in BuildValueSpecs(folder, RecommendedDumpType, RecommendedDumpCount))
+        {
+            object? current = key.GetValue(spec.Name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+            if (Equals(current, spec.Value) && key.GetValueKind(spec.Name) == spec.Kind)
+                key.DeleteValue(spec.Name, throwOnMissingValue: false);
         }
     }
 

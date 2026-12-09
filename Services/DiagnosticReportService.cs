@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -591,6 +591,7 @@ public static class DiagnosticReportService
     {
         DllName = finding.DllName,
         Status = finding.Status.ToString(),
+        ResolutionUnverified = finding.IsResolutionUnverified,
         StatusTitle = finding.StatusTitle,
         StatusText = finding.StatusText,
         ExpectedArchitecture = ArchitectureText(finding.ExpectedArchitecture),
@@ -1269,6 +1270,7 @@ public static class DiagnosticReportService
     /// <summary>Flat projection of one <see cref="DependencyFinding"/>.</summary>
     internal sealed class CoreFixFindingItemDto
     {
+        public bool ResolutionUnverified { get; init; }
         public string DllName { get; init; } = string.Empty;
 
         public string Status { get; init; } = string.Empty;

@@ -33,7 +33,7 @@ public sealed class DependencyAuditTests
         Assert.Equal(0, result.MissingCount);
         Assert.Equal(0, result.MismatchCount);
         Assert.Equal(0, result.CorruptCount);
-        Assert.Equal(0, result.ProblemCount);
+        Assert.DoesNotContain(result.Findings, finding => finding.HasProblem && !finding.IsResolutionUnverified);
     }
 
     [Fact]
@@ -48,7 +48,7 @@ public sealed class DependencyAuditTests
         Assert.NotNull(result.TargetImage);
         Assert.Equal(PeArchitecture.X86, result.TargetImage!.Architecture);
         Assert.Equal(0, result.MissingCount);
-        Assert.Equal(0, result.ProblemCount);
+        Assert.DoesNotContain(result.Findings, finding => finding.HasProblem && !finding.IsResolutionUnverified);
 
         DependencyFinding ntdll = Assert.Single(
             result.Findings,
@@ -91,7 +91,7 @@ public sealed class DependencyAuditTests
     [InlineData(@"C:\Windows\SysWOW64\cmd.exe", "api-ms-win-core-file-l1-1-0.dll")]
     [InlineData(@"C:\Windows\System32\ACPBackgroundManagerPolicy.dll", "api-ms-win-core-winrt-l1-1-0.dll")]
     [InlineData(@"C:\Windows\System32\ApplicationFrame.dll", "ext-ms-win-ntuser-window-l1-1-0.dll")]
-    public void NamedVirtualApiSetContractsResolveThroughTheOsSchema(string target, string contract)
+    public void NamedVirtualApiSetContractsRemainUnverifiedWithoutTheOsSchema(string target, string contract)
     {
         Assert.True(File.Exists(target), target + " must exist on a Windows 11 host.");
 
@@ -103,7 +103,9 @@ public sealed class DependencyAuditTests
             candidate => string.Equals(candidate.DllName, contract, StringComparison.OrdinalIgnoreCase));
 
         Assert.Equal(DependencyStatus.ApiSetOs, finding.Status);
-        Assert.Contains("Virtual API Set", finding.ResolvedPath ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.True(finding.IsResolutionUnverified);
+        Assert.Null(finding.ResolvedPath);
+        Assert.Contains("schema", finding.Guidance ?? string.Empty, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -219,7 +221,7 @@ public sealed class DependencyAuditTests
 
         Assert.True(result.Success);
         Assert.Equal(0, result.MissingCount);
-        Assert.Equal(0, result.ProblemCount);
+        Assert.DoesNotContain(result.Findings, finding => finding.HasProblem && !finding.IsResolutionUnverified);
         Assert.Equal(0, result.DelayLoadProblemCount);
         Assert.True(result.DelayLoadCount > 0);
 
@@ -356,8 +358,8 @@ public sealed class DependencyAuditTests
         {
             PeImageInfo image = PeBinaryParser.Parse(path);
 
-            Assert.Null(image.Error);
-            Assert.True(image.IsValid);
+            Assert.NotNull(image.Error);
+            Assert.False(image.IsValid);
 
             // The import directory RVA points at .rdata's zero-filled tail (VirtualSize beyond
             // SizeOfRawData). The bytes that happen to sit at the matching raw offset belong to
@@ -657,7 +659,7 @@ public sealed class DependencyAuditTests
         Assert.Empty(ordinal.MissingExports);
         Assert.False(ordinal.HasProblem);
 
-        Assert.Equal(0, result.ProblemCount);
+        Assert.DoesNotContain(result.Findings, finding => finding.HasProblem && !finding.IsResolutionUnverified);
         Assert.Equal(0, result.IncompatibleCount);
     }
 
@@ -706,6 +708,166 @@ public sealed class DependencyAuditTests
         // Dual contamination is conservative: if no healthy system/runtime candidate is available
         // after quarantining the local file, repair is required.
         Assert.True(finding.AlsoNeedsRuntimeRepair || !string.IsNullOrWhiteSpace(finding.ShadowedSystemPath));
+    }
+
+    [Fact]
+    public void ExportNamesMustMatchCaseExactly()
+    {
+        using var temp = new TempFolder();
+        string exe = Path.Combine(temp.Path, "app.exe");
+        File.WriteAllBytes(exe, SyntheticPeBuilder.BuildImportingPe32("app.exe", ("provider.dll", "entry")));
+        File.WriteAllBytes(Path.Combine(temp.Path, "provider.dll"), SyntheticPeBuilder.BuildExportingDll32("provider.dll", new[] { "Entry" }));
+        var result = new DependencyAuditService().Audit(exe, includeRuntimeInventory: false);
+        var provider = Assert.Single(result.Findings, finding => finding.DllName == "provider.dll");
+        Assert.Equal(DependencyStatus.IncompatibleDll, provider.Status);
+        Assert.Contains("entry", provider.MissingExports);
+    }
+
+    [Fact]
+    public void ASecondForwarderHopCannotHideAMissingExport()
+    {
+        using var temp = new TempFolder();
+        string exe = Path.Combine(temp.Path, "app.exe");
+        File.WriteAllBytes(exe, SyntheticPeBuilder.BuildImportingPe32("app.exe", ("first.dll", "Entry")));
+        File.WriteAllBytes(Path.Combine(temp.Path, "first.dll"), SyntheticPeBuilder.BuildExportingDll32("first.dll", new[] { "Entry" },
+            forwardedNames: new[] { ("Entry", "second.Next") }));
+        File.WriteAllBytes(Path.Combine(temp.Path, "second.dll"), SyntheticPeBuilder.BuildExportingDll32("second.dll", new[] { "Next" },
+            forwardedNames: new[] { ("Next", "third.Missing") }));
+        File.WriteAllBytes(Path.Combine(temp.Path, "third.dll"), SyntheticPeBuilder.BuildExportingDll32("third.dll", new[] { "Other" }));
+        var result = new DependencyAuditService().Audit(exe, includeRuntimeInventory: false);
+        Assert.Equal(DependencyStatus.IncompatibleDll, Assert.Single(result.Findings, finding => finding.DllName == "first.dll").Status);
+    }
+
+    [Fact]
+    public void ForwarderCyclesRemainUnverified()
+    {
+        using var temp = new TempFolder();
+        string exe = Path.Combine(temp.Path, "app.exe");
+        File.WriteAllBytes(exe, SyntheticPeBuilder.BuildImportingPe32("app.exe", ("first.dll", "Entry")));
+        File.WriteAllBytes(Path.Combine(temp.Path, "first.dll"), SyntheticPeBuilder.BuildExportingDll32("first.dll", new[] { "Entry" },
+            forwardedNames: new[] { ("Entry", "second.Next") }));
+        File.WriteAllBytes(Path.Combine(temp.Path, "second.dll"), SyntheticPeBuilder.BuildExportingDll32("second.dll", new[] { "Next" },
+            forwardedNames: new[] { ("Next", "first.Entry") }));
+        var result = new DependencyAuditService().Audit(exe, includeRuntimeInventory: false);
+        var first = Assert.Single(result.Findings, finding => finding.DllName == "first.dll");
+        Assert.True(first.IsResolutionUnverified);
+        Assert.True(first.HasProblem);
+        Assert.False(first.CanQuarantine);
+    }
+
+    [Fact]
+    public void ImportDirectoryCannotConsumeANullDescriptorOutsideItsDeclaredSize()
+    {
+        using var temp = new TempFolder();
+        byte[] image = SyntheticPeBuilder.BuildImportingPe32("app.exe", ("provider.dll", "Entry"));
+        const int optional = 0x80 + 24;
+        BinaryPrimitives.WriteUInt32LittleEndian(image.AsSpan(optional + 96 + 8 + 4), 20);
+        string path = Path.Combine(temp.Path, "app.exe");
+        File.WriteAllBytes(path, image);
+        var parsed = PeBinaryParser.Parse(path);
+        Assert.False(parsed.IsValid);
+        Assert.Contains("terminator", parsed.Error ?? "", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void TruncatedSectionTableIsCorrupt()
+    {
+        using var dir = new TempFolder();
+        byte[] image = SyntheticPeBuilder.BuildExportingDll32("plugin.dll", new[] { "Entry" });
+        int optional = BitConverter.ToInt32(image, 0x3c) + 24;
+        int section = optional + BitConverter.ToUInt16(image, optional - 4);
+        Array.Resize(ref image, section + 39);
+        string path = Path.Combine(dir.Path, "truncated.dll");
+        File.WriteAllBytes(path, image);
+        Assert.False(PeBinaryParser.Parse(path).IsValid);
+    }
+
+    [Fact]
+    public void ProviderWithoutAnExportDirectoryCannotSatisfyANamedImport()
+    {
+        using var dir = new TempFolder();
+        string root = Path.Combine(dir.Path, "consumer.exe");
+        File.WriteAllBytes(root, SyntheticPeBuilder.BuildImportingPe32("consumer.exe", ("plugin.dll", "Entry")));
+        File.WriteAllBytes(Path.Combine(dir.Path, "plugin.dll"),
+            SyntheticPeBuilder.BuildImportingPe32("plugin.dll", Array.Empty<(string Module, string Symbol)>()));
+        var result = new DependencyAuditService().Audit(root, includeRuntimeInventory: false);
+        Assert.Equal(DependencyStatus.IncompatibleDll, Assert.Single(result.Findings).Status);
+    }
+
+    [Fact]
+    public void EagerUpgradeOfADelaySubtreePreservesMissingSymbolEvidence()
+    {
+        using var dir = new TempFolder();
+        byte[] root = SyntheticPeBuilder.BuildImportingPe32("consumer.exe",
+            ("bridge.dll", "Entry"), ("lazy.dll", "Entry"));
+        root = MoveSecondImportToDelay(root);
+        File.WriteAllBytes(Path.Combine(dir.Path, "consumer.exe"), root);
+        File.WriteAllBytes(Path.Combine(dir.Path, "bridge.dll"), AddEntryExport(
+            SyntheticPeBuilder.BuildImportingPe32("bridge.dll", ("bridge2.dll", "Entry"))));
+        File.WriteAllBytes(Path.Combine(dir.Path, "bridge2.dll"), AddEntryExport(
+            SyntheticPeBuilder.BuildImportingPe32("bridge2.dll", ("lazy.dll", "Entry"))));
+        File.WriteAllBytes(Path.Combine(dir.Path, "lazy.dll"), AddEntryExport(
+            SyntheticPeBuilder.BuildImportingPe32("lazy.dll", ("broken.dll", "Missing"))));
+        File.WriteAllBytes(Path.Combine(dir.Path, "broken.dll"),
+            SyntheticPeBuilder.BuildExportingDll32("broken.dll", new[] { "Actual" }));
+        var result = new DependencyAuditService().Audit(Path.Combine(dir.Path, "consumer.exe"), includeRuntimeInventory: false);
+        var broken = Assert.Single(result.Findings, item => item.DllName == "broken.dll");
+        Assert.False(broken.IsDelayLoad);
+        Assert.Equal(DependencyStatus.IncompatibleDll, broken.Status);
+        Assert.Contains("Missing", broken.MissingExports);
+    }
+
+    private static byte[] AddEntryExport(byte[] image)
+    {
+        int optional = BitConverter.ToInt32(image, 0x3c) + 24;
+        int section = optional + BitConverter.ToUInt16(image, optional - 4);
+        int raw = BitConverter.ToInt32(image, section + 20);
+        uint sectionRva = BitConverter.ToUInt32(image, section + 12);
+        int start = image.Length;
+        uint rva = sectionRva + (uint)(start - raw);
+        Array.Resize(ref image, start + 64);
+        using var writer = new BinaryWriter(new MemoryStream(image, writable: true));
+        void Put(int offset, uint value) { writer.BaseStream.Position = offset; writer.Write(value); }
+        Put(optional + 96, rva);
+        Put(optional + 100, 64);
+        Put(start + 16, 1);
+        Put(start + 20, 1);
+        Put(start + 24, 1);
+        Put(start + 28, rva + 40);
+        Put(start + 32, rva + 44);
+        Put(start + 36, rva + 48);
+        Put(start + 40, sectionRva);
+        Put(start + 44, rva + 50);
+        writer.BaseStream.Position = start + 50;
+        writer.Write(Encoding.ASCII.GetBytes("Entry"));
+        // The buffer was zero-filled, including the ordinal and string terminator.
+        Put(section + 8, (uint)(image.Length - raw));
+        Put(section + 16, (uint)(image.Length - raw));
+        return image;
+    }
+
+    private static byte[] MoveSecondImportToDelay(byte[] image)
+    {
+        int optional = BitConverter.ToInt32(image, 0x3c) + 24;
+        int section = optional + BitConverter.ToUInt16(image, optional - 4);
+        int raw = BitConverter.ToInt32(image, section + 20);
+        uint sectionRva = BitConverter.ToUInt32(image, section + 12);
+        uint name = BitConverter.ToUInt32(image, raw + 20 + 12);
+        uint thunk = BitConverter.ToUInt32(image, raw + 20);
+        Array.Clear(image, raw + 20, 20);
+        int start = image.Length;
+        Array.Resize(ref image, start + 64);
+        using var writer = new BinaryWriter(new MemoryStream(image, writable: true));
+        void Put(int offset, uint value) { writer.BaseStream.Position = offset; writer.Write(value); }
+        Put(optional + 200, sectionRva + (uint)(start - raw));
+        Put(optional + 204, 64);
+        Put(start, 1);
+        Put(start + 4, name);
+        Put(start + 12, thunk);
+        Put(start + 16, thunk);
+        Put(section + 8, (uint)(image.Length - raw));
+        Put(section + 16, (uint)(image.Length - raw));
+        return image;
     }
 
     /// <summary>Minimal synthetic PE builder for dependency-audit export/import tests (x86 PE32).</summary>

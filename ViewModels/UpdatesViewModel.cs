@@ -1,9 +1,9 @@
-namespace WhyCantIDelete.ViewModels;
+﻿namespace WhyCantIDelete.ViewModels;
 
 public sealed class UpdatesViewModel : ViewModelBase
 {
     private bool _isChecking;
-    private string _statusMessage = "CoreFixKit is up to date";
+    private string _statusMessage = "Update status has not been checked.";
 
     public bool IsChecking
     {

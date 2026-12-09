@@ -1,5 +1,8 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Net.Http;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using WhyCantIDelete.Interop;
 using WhyCantIDelete.Models;
 using WhyCantIDelete.Models.CoreFix;
 
@@ -29,6 +32,7 @@ public sealed class RuntimeInstallProgress
 public sealed class RuntimeInstallerService
 {
     private const long MinimumInstallerBytes = 10240;
+    internal const long MaximumInstallerBytes = 512L * 1024 * 1024;
     private const int DownloadBufferSize = 65536;
     private const string UserAgentValue = "CoreFixKit/1.0";
 
@@ -43,9 +47,9 @@ public sealed class RuntimeInstallerService
         return client;
     }
 
-    /// <summary>%TEMP%\CoreFixKit\runtimes — where installers are staged before execution.</summary>
+    /// <summary>Protected parent for per-installation staging directories.</summary>
     public static string RuntimeCacheDirectory
-        => Path.Combine(Path.GetTempPath(), "CoreFixKit", "runtimes");
+        => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "CoreFixKit-RuntimeCache");
 
     /// <summary>
     /// Downloads and silently installs one runtime package. Requires an elevated process: an
@@ -69,6 +73,9 @@ public sealed class RuntimeInstallerService
             return Fail(progress, "This component does not have an automated silent installer.");
         }
 
+        if (!ProcessInspector.IsAdministrator)
+            return Fail(progress, "Administrator privileges are required to install system runtimes.");
+
         string installerFileName = Path.GetFileName(package.InstallerFileName);
 
         if (string.IsNullOrWhiteSpace(installerFileName))
@@ -76,12 +83,36 @@ public sealed class RuntimeInstallerService
             return Fail(progress, "The package does not declare an installer file name.");
         }
 
-        string installerPath = Path.Combine(RuntimeCacheDirectory, installerFileName);
+        if (package.PackageId is not ("vc2005" or "vc2008" or "vc2010" or "vc2012" or "vc2013" or "vc2015plus" or "dotnet8-desktop"))
+            return Fail(progress, "This package has no configured installer publisher policy.");
+        if (!Uri.TryCreate(package.DirectDownloadUrl, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps)
+            return Fail(progress, "An HTTPS installer URL is required.");
+
+        string staging = Path.Combine(RuntimeCacheDirectory, "CoreFixKit-runtime-" + Guid.NewGuid().ToString("N"));
+        string installerPath = Path.Combine(staging, installerFileName);
         string partialPath = installerPath + ".partial";
 
         try
         {
-            Directory.CreateDirectory(RuntimeCacheDirectory);
+            var security = new DirectorySecurity();
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            security.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
+            foreach (WellKnownSidType type in new[] { WellKnownSidType.BuiltinAdministratorsSid, WellKnownSidType.LocalSystemSid })
+            {
+                security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(type, null),
+                    FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.None, AccessControlType.Allow));
+            }
+            var cache = new DirectoryInfo(RuntimeCacheDirectory);
+            cache.Create(security);
+            using var pinnedCache = NativeMethods.CreateFileW(RuntimeCacheDirectory, 0x80,
+                NativeMethods.FILE_SHARE_READ, IntPtr.Zero, NativeMethods.OPEN_EXISTING,
+                NativeMethods.FILE_FLAG_BACKUP_SEMANTICS | NativeMethods.FILE_FLAG_OPEN_REPARSE_POINT,
+                IntPtr.Zero);
+            if (pinnedCache.IsInvalid || (cache.Attributes & FileAttributes.ReparsePoint) != 0)
+                return Fail(progress, "The installer cache could not be secured.");
+            cache.SetAccessControl(security);
+            new DirectoryInfo(staging).Create(security);
 
             OperationOutcome? downloadFailure = await DownloadAsync(
                 package.DirectDownloadUrl!,
@@ -105,7 +136,28 @@ public sealed class RuntimeInstallerService
                     " bytes — the server returned an error page instead of the redistributable.");
             }
 
-            File.Move(partialPath, installerPath, overwrite: true);
+            File.Move(partialPath, installerPath);
+            // Keep the verified bytes immutable until the installer has exited.
+            using var verifiedFile = new FileStream(installerPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+            // Trust gate: the bytes must hash and carry a trusted Authenticode signature before
+            // anything is executed. A tampered download is rejected here, not after install.
+            progress?.Report(new RuntimeInstallProgress
+            {
+                Stage = "Verifying",
+                Percentage = null,
+                StatusText = "Verifying the SHA-256 digest and Authenticode signature of " + installerFileName + "..."
+            });
+
+            InstallerIntegrityResult integrity = InstallerIntegrity.Verify(installerPath);
+
+            if (!InstallerIntegrity.IsAcceptable(integrity) ||
+                !string.Equals(integrity.SignerCommonName, "Microsoft Corporation", StringComparison.Ordinal))
+            {
+                return Fail(
+                    progress,
+                    "The downloaded installer was rejected before execution. " + integrity.SummaryText);
+            }
 
             progress?.Report(new RuntimeInstallProgress
             {
@@ -121,6 +173,16 @@ public sealed class RuntimeInstallerService
 
             OperationOutcome outcome = InterpretExitCode(exitCode);
 
+            if (outcome.Success)
+            {
+                bool recorded = ActionLog.Default.Record(
+                    ActionKinds.RuntimeInstall,
+                    package.DisplayName,
+                    "SHA-256 " + integrity.Sha256 + "  ·  " + integrity.SignerCommonName +
+                    "  ·  installer exit code " + exitCode);
+                ActionLog.WithRecordResult(outcome, recorded);
+            }
+
             progress?.Report(new RuntimeInstallProgress
             {
                 Stage = outcome.Success ? "Completed" : "Failed",
@@ -132,7 +194,9 @@ public sealed class RuntimeInstallerService
         }
         catch (OperationCanceledException)
         {
-            return Fail(progress, "The runtime download or installation was cancelled.");
+            return Fail(progress, cancellationToken.IsCancellationRequested
+                ? "Cancelled before installer launch."
+                : "The installer download exceeded its five-minute deadline.");
         }
         catch (HttpRequestException ex)
         {
@@ -154,6 +218,9 @@ public sealed class RuntimeInstallerService
         {
             TryDelete(partialPath);
             TryDelete(installerPath);
+            try { Directory.Delete(staging, recursive: false); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -168,6 +235,9 @@ public sealed class RuntimeInstallerService
         IProgress<RuntimeInstallProgress>? progress,
         CancellationToken cancellationToken)
     {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(DownloadTimeout);
+        cancellationToken = deadline.Token;
         using HttpResponseMessage response = await Client.GetAsync(
             url,
             HttpCompletionOption.ResponseHeadersRead,
@@ -181,6 +251,8 @@ public sealed class RuntimeInstallerService
         }
 
         long? totalBytes = response.Content.Headers.ContentLength;
+        if (totalBytes > MaximumInstallerBytes)
+            return Fail(progress, "The installer exceeds the 512 MiB download limit.");
 
         progress?.Report(new RuntimeInstallProgress
         {
@@ -210,6 +282,8 @@ public sealed class RuntimeInstallerService
                        .ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken)
                        .ConfigureAwait(false)) > 0)
             {
+                if (receivedBytes > MaximumInstallerBytes - read)
+                    return Fail(progress, "The installer exceeds the 512 MiB download limit.");
                 await destination
                     .WriteAsync(buffer.AsMemory(0, read), cancellationToken)
                     .ConfigureAwait(false);
@@ -228,6 +302,8 @@ public sealed class RuntimeInstallerService
                                  ")..."
                 });
             }
+            if (totalBytes is long expected && receivedBytes != expected)
+                return Fail(progress, "The installer response ended before the declared length was received.");
         }
 
         return null;
@@ -238,6 +314,7 @@ public sealed class RuntimeInstallerService
         string silentArguments,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var startInfo = new ProcessStartInfo
         {
             FileName = installerPath,
@@ -245,7 +322,7 @@ public sealed class RuntimeInstallerService
             UseShellExecute = false,
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden,
-            WorkingDirectory = RuntimeCacheDirectory
+            WorkingDirectory = Path.GetDirectoryName(installerPath)!
         };
 
         using Process? process = Process.Start(startInfo);
@@ -255,7 +332,7 @@ public sealed class RuntimeInstallerService
             throw new InvalidOperationException("the process did not start");
         }
 
-        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        await process.WaitForExitAsync().ConfigureAwait(false);
         return process.ExitCode;
     }
 
@@ -318,7 +395,7 @@ public sealed class RuntimeInstallerService
         }
         catch (IOException)
         {
-            // A leftover staging file in %TEMP% must never fail a completed installation.
+            // A leftover protected staging file must never fail a completed installation.
         }
         catch (UnauthorizedAccessException)
         {

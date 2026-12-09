@@ -530,6 +530,13 @@ public static class AdvancedLockScanner
                 DisplayName = ProcessInspector.GetFriendlyName(name)
             };
 
+            info.IdentityCapturedAtScan = true;
+            try
+            {
+                using System.Diagnostics.Process process = System.Diagnostics.Process.GetProcessById(processId);
+                info.StartTimeUtc = process.StartTime.ToUniversalTime();
+            }
+            catch { info.StartTimeUtc = null; }
             map[processId] = info;
         }
 

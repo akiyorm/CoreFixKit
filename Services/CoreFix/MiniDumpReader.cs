@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 using System.Text;
 using WhyCantIDelete.Models.CoreFix;
 
@@ -76,7 +76,8 @@ public static class MiniDumpReader
             uint directoryRva = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(12));
             data.TimeDateStamp = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(20));
 
-            data.StreamCount = Math.Min(streamCount, MaxStreams);
+            if (streamCount > MaxStreams) throw new InvalidDataException("Stream count exceeds the parsing limit.");
+            data.StreamCount = streamCount;
 
             if (directoryRva == 0 || directoryRva >= length)
             {
@@ -93,6 +94,7 @@ public static class MiniDumpReader
                 return data;
             }
 
+            var selectedStreams = new HashSet<uint>();
             for (int i = 0; i < boundedStreamCount; i++)
             {
                 int entryOffset = i * DirectoryEntrySize;
@@ -100,26 +102,31 @@ public static class MiniDumpReader
                 uint dataSize = BinaryPrimitives.ReadUInt32LittleEndian(directory.AsSpan(entryOffset + 4));
                 uint dataRva = BinaryPrimitives.ReadUInt32LittleEndian(directory.AsSpan(entryOffset + 8));
 
-                if (dataRva == 0 || dataSize == 0 || dataRva + (long)dataSize > length)
+                if (streamType is not (ModuleListStream or ExceptionStream or SystemInfoStream)) continue;
+                if (!selectedStreams.Add(streamType))
                 {
+                    data.Warnings.Add("Duplicate selected stream: " + streamType);
                     continue;
                 }
-
-                switch (streamType)
+                if (dataRva == 0 || dataSize == 0 || (long)dataRva + dataSize > length)
                 {
-                    case ExceptionStream:
-                        ReadExceptionStream(stream, dataRva, dataSize, data);
-                        break;
-
-                    case ModuleListStream:
-                        ReadModuleListStream(stream, dataRva, dataSize, data);
-                        break;
-
-                    case SystemInfoStream:
-                        ReadSystemInfoStream(stream, dataRva, dataSize, data);
-                        break;
+                    data.Warnings.Add("Selected stream is outside the dump: " + streamType);
+                    continue;
                 }
+                try
+                {
+                    switch (streamType)
+                    {
+                        case ExceptionStream: ReadExceptionStream(stream, dataRva, dataSize, data); break;
+                        case ModuleListStream: ReadModuleListStream(stream, dataRva, dataSize, data); break;
+                        case SystemInfoStream: ReadSystemInfoStream(stream, dataRva, dataSize, data); break;
+                    }
+                }
+                catch (InvalidDataException ex) { data.Warnings.Add("Stream " + streamType + ": " + ex.Message); }
             }
+            foreach (uint required in new[] { ModuleListStream, ExceptionStream, SystemInfoStream })
+                if (!selectedStreams.Contains(required)) data.Warnings.Add("Selected stream is absent: " + required);
+            data.IsPartial = data.Warnings.Count > 0;
 
             data.IsValid = true;
             return data;
@@ -139,15 +146,17 @@ public static class MiniDumpReader
     {
         if (size < 8 + ExceptionRecordSize)
         {
-            return;
+            throw new InvalidDataException("Selected stream is truncated or exceeds its supported bounds.");
         }
 
         var buffer = new byte[8 + ExceptionRecordSize];
         if (!ReadExactly(stream, rva, buffer, buffer.Length))
         {
-            return;
+            throw new InvalidDataException("Selected stream is truncated or exceeds its supported bounds.");
         }
 
+        uint parameters = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(8 + 24));
+        if (parameters > 15) throw new InvalidDataException("Invalid exception parameter count.");
         data.ThreadId = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(0));
 
         ReadOnlySpan<byte> record = buffer.AsSpan(8);
@@ -172,25 +181,29 @@ public static class MiniDumpReader
     /// </summary>
     private static void ReadModuleListStream(FileStream stream, uint rva, uint size, MiniDumpData data)
     {
+        if (size < 4) throw new InvalidDataException("Module list header is truncated.");
         var countBuffer = new byte[4];
         if (!ReadExactly(stream, rva, countBuffer, countBuffer.Length))
         {
-            return;
+            throw new InvalidDataException("Selected stream is truncated or exceeds its supported bounds.");
         }
 
         uint moduleCount = BinaryPrimitives.ReadUInt32LittleEndian(countBuffer);
+        if (moduleCount > MaxModules || 4L + moduleCount * (long)ModuleEntrySize > size)
+            throw new InvalidDataException("Module list exceeds its declared stream or parsing limit.");
+        if (moduleCount == 0) return;
         long available = (size - 4L) / ModuleEntrySize;
         int boundedCount = (int)Math.Min(Math.Min(moduleCount, (uint)MaxModules), Math.Max(available, 0));
 
         if (boundedCount <= 0)
         {
-            return;
+            throw new InvalidDataException("Selected stream is truncated or exceeds its supported bounds.");
         }
 
         var buffer = new byte[boundedCount * ModuleEntrySize];
-        if (!ReadExactly(stream, rva + 4, buffer, buffer.Length))
+        if (!ReadExactly(stream, (long)rva + 4, buffer, buffer.Length))
         {
-            return;
+            throw new InvalidDataException("Selected stream is truncated or exceeds its supported bounds.");
         }
 
         for (int i = 0; i < boundedCount; i++)
@@ -203,9 +216,17 @@ public static class MiniDumpReader
             uint timeDateStamp = BinaryPrimitives.ReadUInt32LittleEndian(entry.Slice(16));
             uint nameRva = BinaryPrimitives.ReadUInt32LittleEndian(entry.Slice(20));
 
+            string version = string.Empty;
+            if (BinaryPrimitives.ReadUInt32LittleEndian(entry.Slice(24)) == 0xFEEF04BD)
+            {
+                uint ms = BinaryPrimitives.ReadUInt32LittleEndian(entry.Slice(32));
+                uint ls = BinaryPrimitives.ReadUInt32LittleEndian(entry.Slice(36));
+                version = $"{ms >> 16}.{ms & 0xFFFF}.{ls >> 16}.{ls & 0xFFFF}";
+            }
             string modulePath = ReadMiniDumpString(stream, nameRva);
             if (string.IsNullOrWhiteSpace(modulePath))
             {
+                data.Warnings.Add("A module name was invalid or truncated.");
                 continue;
             }
 
@@ -215,7 +236,8 @@ public static class MiniDumpReader
                 Name = Path.GetFileName(modulePath),
                 BaseAddress = baseOfImage,
                 SizeOfImage = sizeOfImage,
-                TimeDateStamp = timeDateStamp
+                TimeDateStamp = timeDateStamp,
+                FileVersion = version
             });
         }
     }
@@ -223,15 +245,15 @@ public static class MiniDumpReader
     /// <summary><c>MINIDUMP_SYSTEM_INFO</c>: ProcessorArchitecture is the first <c>uint16</c>.</summary>
     private static void ReadSystemInfoStream(FileStream stream, uint rva, uint size, MiniDumpData data)
     {
-        if (size < 2)
+        if (size < 56)
         {
-            return;
+            throw new InvalidDataException("Selected stream is truncated or exceeds its supported bounds.");
         }
 
         var buffer = new byte[2];
         if (!ReadExactly(stream, rva, buffer, buffer.Length))
         {
-            return;
+            throw new InvalidDataException("Selected stream is truncated or exceeds its supported bounds.");
         }
 
         ushort architecture = BinaryPrimitives.ReadUInt16LittleEndian(buffer);
@@ -259,7 +281,7 @@ public static class MiniDumpReader
         }
 
         uint byteLength = BinaryPrimitives.ReadUInt32LittleEndian(lengthBuffer);
-        if (byteLength == 0 || byteLength > MaxModuleNameChars * 2)
+        if (byteLength == 0 || byteLength > MaxModuleNameChars * 2 || (byteLength & 1) != 0)
         {
             return string.Empty;
         }
@@ -268,7 +290,7 @@ public static class MiniDumpReader
         int characters = (int)(byteLength / 2);
         var stringBuffer = new byte[characters * 2];
 
-        if (!ReadExactly(stream, rva + 4, stringBuffer, stringBuffer.Length))
+        if (!ReadExactly(stream, (long)rva + 4, stringBuffer, stringBuffer.Length))
         {
             return string.Empty;
         }

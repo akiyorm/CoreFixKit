@@ -26,6 +26,11 @@ public partial class CoreFixLibView : UserControl
 
     private DependencyAuditResult? _coreResult;
     private LaunchMonitorResult? _lastLaunchResult;
+    private int _analysisGeneration;
+    private CancellationTokenSource? _auditCancellation;
+    private int _launchGeneration;
+    private readonly Dictionary<DependencyFinding, CancellationTokenSource> _downloads = new();
+    private WatchlistCheckResult? _lastWatchlistResult;
     private bool _coreViewBusy;
 
     private static bool IsQuarantineAuditTarget(DependencyAuditResult? result)
@@ -75,6 +80,7 @@ public partial class CoreFixLibView : UserControl
 
         CoreIdleHero.Visibility = Visibility.Visible;
         CoreResultsScroll.Visibility = Visibility.Collapsed;
+        RefreshWatchlist();
     }
 
     public CoreFixLibViewModel ViewModel { get; } = new();
@@ -154,9 +160,16 @@ public partial class CoreFixLibView : UserControl
             return;
         }
 
+        _auditCancellation?.Cancel();
+        using var auditCancellation = new CancellationTokenSource();
+        _auditCancellation = auditCancellation;
+        int generation = ++_analysisGeneration;
+        ++_launchGeneration;
+        _coreResult = null;
         _lastLaunchResult = null;
 
         await TransitionToCoreResultsAsync();
+        if (generation != _analysisGeneration) return;
         CoreStatusText.Text = "Parsing PE headers and walking imports...";
         CoreArchText.Text = "Scanning...";
         CoreTargetPath.Text = path;
@@ -168,7 +181,8 @@ public partial class CoreFixLibView : UserControl
 
         try
         {
-            DependencyAuditResult result = await Task.Run(() => _coreAudit.Audit(path, explicitExe));
+            DependencyAuditResult result = await Task.Run(() => _coreAudit.Audit(path, explicitExe, cancellationToken: auditCancellation.Token), auditCancellation.Token);
+            if (generation != _analysisGeneration) return;
             _coreResult = result;
 
             viewModel.CoreExecutableCandidates.Clear();
@@ -199,20 +213,144 @@ public partial class CoreFixLibView : UserControl
                 : $"{result.ProblemCount} issue(s): {result.MissingCount} missing · {result.MismatchCount} architecture mismatch · {result.CorruptCount} corrupt · {result.IncompatibleCount} incompatible";
             CoreFindings.ItemsSource = result.Findings
                 .Where(f => f.HasProblem || f.Status is DependencyStatus.OkLocal)
-                .Take(40)
+                .OrderByDescending(f => f.HasProblem)
                 .ToList();
             CoreRuntimeList.ItemsSource = result.InstalledRuntimes;
             CoreLaunchCard.Visibility = Visibility.Collapsed;
         }
         catch (Exception ex)
         {
+            if (generation != _analysisGeneration) return;
             CoreArchText.Text = "Audit failed";
             CoreStatusText.Text = ex.Message;
             ToastRequested?.Invoke("CoreFixLib audit failed: " + ex.Message, StatusKind.Error);
         }
         finally
         {
-            ViewModel.IsBusy = false;
+            if (generation == _analysisGeneration)
+            {
+                _auditCancellation = null;
+                ViewModel.IsBusy = false;
+                RefreshWatchlist();
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ watchlist
+
+    /// <summary>Reloads the watched targets from disk. Called by the shell after a start-up check.</summary>
+    public void RefreshWatchlist()
+    {
+        if (CoreWatchList is null)
+        {
+            return;
+        }
+
+        WatchlistDocument document = AppWatchlist.Default.Load();
+        if (AppWatchlist.Default.LastError is string readError)
+        {
+            CoreWatchSummary.Text = "Watchlist could not be read";
+            CoreWatchDetail.Text = readError;
+            return;
+        }
+        var rows = new List<WatchlistRow>();
+
+        foreach (WatchlistEntry entry in document.Entries)
+        {
+            WatchlistSnapshot? snapshot = document.Snapshots.FirstOrDefault(item => item.EntryId == entry.Id);
+
+            rows.Add(new WatchlistRow
+            {
+                EntryId = entry.Id,
+                Label = entry.Label,
+                PathText = entry.Path,
+                StatusText = "WATCHING",
+                DetailText = snapshot is null
+                    ? "No fingerprint captured yet."
+                    : snapshot.Dependencies.Count + " dependencies · " +
+                      snapshot.Runtimes.Count + " runtimes · fingerprinted " +
+                      snapshot.CapturedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                StatusBrushHex = "#8B92A0"
+            });
+        }
+
+        CoreWatchList.ItemsSource = rows;
+        CoreWatchCheckButton.IsEnabled = rows.Count > 0;
+        CoreWatchAddButton.Content = _coreResult is null ? "Add folder..." : "Watch this target";
+        CoreWatchSummary.Text = rows.Count == 0
+            ? "No target is being watched."
+            : rows.Count + " of " + WatchlistService.MaxEntries + " watched target(s)";
+
+        CoreWatchDetail.Text = _lastWatchlistResult is null
+            ? "CoreFixKit re-checks these targets at start-up and on demand. Only a real change raises a notification."
+            : _lastWatchlistResult.SummaryText;
+    }
+
+    private async void CoreWatchAdd_Click(object sender, RoutedEventArgs e)
+    {
+        string? path = _coreResult?.InputPath;
+
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            using var dialog = new System.Windows.Forms.FolderBrowserDialog
+            {
+                Description = "Select a game or application folder to watch",
+                UseDescriptionForTitle = true,
+                ShowNewFolderButton = false
+            };
+
+            if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK)
+            {
+                return;
+            }
+
+            path = dialog.SelectedPath;
+        }
+
+        OperationOutcome outcome = await Task.Run(() => AppWatchlist.Default.Add(path!));
+        ToastRequested?.Invoke(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
+        RefreshWatchlist();
+    }
+
+    private async void CoreWatchRemove_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string entryId })
+        {
+            return;
+        }
+
+        OperationOutcome outcome = await Task.Run(() => AppWatchlist.Default.Remove(entryId));
+        ToastRequested?.Invoke(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
+        _lastWatchlistResult = null;
+        RefreshWatchlist();
+    }
+
+    private async void CoreWatchCheck_Click(object sender, RoutedEventArgs e)
+    {
+        CoreWatchCheckButton.IsEnabled = false;
+        CoreWatchSummary.Text = "Fingerprinting watched targets...";
+
+        try
+        {
+            WatchlistCheckResult result = await AppWatchlist.Default.CheckAllAsync();
+            _lastWatchlistResult = result;
+            CoreWatchList.ItemsSource = result.Rows;
+            CoreWatchSummary.Text = result.EntriesChecked + " target(s) checked · " +
+                                    (result.HasChanges ? result.Changes.Count + " change(s)" : "no change");
+            CoreWatchDetail.Text = result.SummaryText;
+
+            ToastRequested?.Invoke(
+                result.HasChanges ? result.NotificationText : "Watched targets are unchanged.",
+                result.HasChanges ? StatusKind.Warning : StatusKind.Success);
+        }
+        catch (Exception ex)
+        {
+            CoreWatchDetail.Text = ex.Message;
+            ToastRequested?.Invoke("Watchlist check failed: " + ex.Message, StatusKind.Error);
+        }
+        finally
+        {
+            CoreWatchCheckButton.IsEnabled = AppWatchlist.Default.Load().Entries.Count > 0;
         }
     }
 
@@ -223,6 +361,11 @@ public partial class CoreFixLibView : UserControl
             return;
         }
 
+        _auditCancellation?.Cancel();
+        _auditCancellation = null;
+        ++_analysisGeneration;
+        ++_launchGeneration;
+        ViewModel.IsBusy = false;
         _coreResult = null;
         _lastLaunchResult = null;
         viewModel.CoreExecutableCandidates.Clear();
@@ -444,20 +587,25 @@ public partial class CoreFixLibView : UserControl
             return;
         }
 
+        int generation = _analysisGeneration;
+        int launch = ++_launchGeneration;
+        string executable = _coreResult.TargetExecutable;
         CoreLaunchHeadline.Text = "Launching...";
         CoreLaunchDetail.Text = "Monitoring startup and loaded modules.";
         CoreLaunchCard.Visibility = Visibility.Visible;
 
         try
         {
-            LaunchMonitorResult result = await _crashMonitor.LaunchAsync(_coreResult.TargetExecutable);
+            LaunchMonitorResult result = await _crashMonitor.LaunchAsync(executable);
+            if (generation != _analysisGeneration || launch != _launchGeneration) return;
             _lastLaunchResult = result;
-            CoreLaunchHeadline.Text = result.Headline + "  Â·  " + result.ExitCodeText;
+            CoreLaunchHeadline.Text = result.Headline + "  ·  " + result.ExitCodeText;
             CoreLaunchDetail.Text = result.Diagnosis + " " + result.Suggestion;
             ToastRequested?.Invoke(result.Headline, result.Severity == "Success" ? StatusKind.Success : StatusKind.Warning);
         }
         catch (Exception ex)
         {
+            if (generation != _analysisGeneration || launch != _launchGeneration) return;
             CoreLaunchHeadline.Text = "Launch failed";
             CoreLaunchDetail.Text = ex.Message;
         }
@@ -571,6 +719,11 @@ public partial class CoreFixLibView : UserControl
             return;
         }
 
+        if (_downloads.ContainsKey(finding)) return;
+        using var cancellation = new CancellationTokenSource();
+        _downloads[finding] = cancellation;
+        int generation = _analysisGeneration;
+        DependencyAuditResult? selectedResult = _coreResult;
         RuntimePackageSpec spec = finding.Runtime.CreateSpec(finding.ExpectedArchitecture);
 
         finding.IsInstalling = true;
@@ -581,6 +734,7 @@ public partial class CoreFixLibView : UserControl
         // Every update below is produced from real bytes received and real process state.
         var progress = new Progress<RuntimeInstallProgress>(update =>
         {
+            if (generation != _analysisGeneration) return;
             finding.InstallStatusText = update.StatusText;
             finding.IsInstallProgressIndeterminate = update.Percentage is null;
 
@@ -596,12 +750,13 @@ public partial class CoreFixLibView : UserControl
             OperationOutcome outcome = await installer.DownloadAndInstallAsync(
                 spec,
                 isAdministrator: true,
-                progress);
+                progress, cancellation.Token);
 
+            if (generation != _analysisGeneration) return;
             finding.InstallStatusText = outcome.Message;
             ToastRequested?.Invoke(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
 
-            DependencyAuditResult? result = _coreResult;
+            DependencyAuditResult? result = selectedResult;
             if (outcome.Success && result is not null)
             {
                 await AuditCoreAsync(result.InputPath, result.TargetExecutable);
@@ -609,12 +764,23 @@ public partial class CoreFixLibView : UserControl
         }
         catch (Exception ex)
         {
+            if (generation != _analysisGeneration) return;
             finding.InstallStatusText = ex.Message;
             ToastRequested?.Invoke("Runtime installation failed: " + ex.Message, StatusKind.Error);
         }
         finally
         {
+            _downloads.Remove(finding);
             finding.IsInstalling = false;
+        }
+    }
+
+    private void CoreCancelInstall_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: DependencyFinding finding } && _downloads.TryGetValue(finding, out var cancellation))
+        {
+            cancellation.Cancel();
+            finding.InstallStatusText = "Cancellation requested. If the installer already started, waiting for its actual result.";
         }
     }
 
@@ -743,4 +909,3 @@ public partial class CoreFixLibView : UserControl
         }
     }
 }
-

@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Runtime.InteropServices;
@@ -20,7 +20,7 @@ public static class DiagnosticRunner
     {
         if (string.IsNullOrWhiteSpace(inputPath))
         {
-            Write(new { success = false, error = "Usage: CoreFixKit.exe --diagnose-pe <exe-or-folder>" });
+            Write(new { schemaVersion = CoreFixSchema.Version, success = false, error = "Usage: CoreFixKit.exe --diagnose-pe <exe-or-folder>" });
             return 1;
         }
 
@@ -36,6 +36,7 @@ public static class DiagnosticRunner
         {
             Write(new
             {
+                schemaVersion = CoreFixSchema.Version,
                 success = false,
                 inputPath,
                 error = ex.GetType().Name + ": " + ex.Message
@@ -45,8 +46,9 @@ public static class DiagnosticRunner
     }
 
     /// <summary>
-    /// Headless --analyze-crash entry point. Accepts a .wer report, a .dmp minidump or an .exe to
-    /// monitor. With no target (or <c>--list</c>) it returns the recent crash inventory instead.
+    /// Headless --analyze-crash entry point for .wer reports and dumps.
+    /// With no target (or <c>--list</c>) it returns the recent crash inventory.
+    /// Use --monitor-exit for explicit executable launch monitoring.
     /// Every key and message is en-US and carries the versioned CoreFix schema.
     /// </summary>
     public static int RunAnalyzeCrash(string? target)
@@ -109,6 +111,8 @@ public static class DiagnosticRunner
         {
             filePath = result.TargetImage.FilePath,
             valid = result.TargetImage.IsValid,
+            partial = result.TargetImage.IsPartial,
+            warnings = result.TargetImage.Warnings.ToArray(),
             error = result.TargetImage.Error,
             machine = result.TargetImage.MachineText,
             architecture = result.TargetImage.ArchitectureText,
@@ -146,6 +150,7 @@ public static class DiagnosticRunner
         {
             dllName = f.DllName,
             status = f.Status.ToString(),
+            resolutionUnverified = f.IsResolutionUnverified,
             statusText = f.StatusText,
             statusTitle = f.StatusTitle,
             expectedArchitecture = f.ExpectedArchitecture.ToString(),

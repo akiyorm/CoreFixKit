@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 
@@ -115,6 +115,7 @@ internal static class NativeMethods
     internal const uint SC_MANAGER_ENUMERATE_SERVICE = 0x0004;
     internal const uint SERVICE_QUERY_STATUS = 0x0004;
     internal const uint SERVICE_QUERY_CONFIG = 0x0001;
+    internal const uint SERVICE_START = 0x0010;
     internal const uint SERVICE_STOP = 0x0020;
     internal const uint SERVICE_WIN32 = 0x00000030;
     internal const uint SERVICE_ACTIVE = 0x00000001;
@@ -229,6 +230,12 @@ internal static class NativeMethods
 
     [DllImport("kernel32.dll", SetLastError = true)]
     internal static extern uint GetFileType(IntPtr hFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetFileInformationByHandle(
+        IntPtr hFile,
+        out BY_HANDLE_FILE_INFORMATION lpFileInformation);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     internal static extern uint GetFinalPathNameByHandleW(
@@ -372,6 +379,22 @@ internal static class NativeMethods
         public ushort ObjectTypeIndex;
         public uint HandleAttributes;
         public uint Reserved;
+    }
+
+    /// <summary>kernel32!BY_HANDLE_FILE_INFORMATION, used for stable file identity checks.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BY_HANDLE_FILE_INFORMATION
+    {
+        public uint FileAttributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastAccessTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastWriteTime;
+        public uint VolumeSerialNumber;
+        public uint FileSizeHigh;
+        public uint FileSizeLow;
+        public uint NumberOfLinks;
+        public uint FileIndexHigh;
+        public uint FileIndexLow;
     }
 
     [DllImport("ntdll.dll")]
@@ -592,6 +615,13 @@ internal static class NativeMethods
         string lpServiceName,
         uint dwDesiredAccess);
 
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool StartServiceW(
+        IntPtr hService,
+        int dwNumServiceArgs,
+        IntPtr lpServiceArgVectors);
+
     [DllImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool CloseServiceHandle(IntPtr hSCObject);
@@ -699,6 +729,10 @@ internal static class NativeMethods
 
     internal static string StripLongPathPrefix(string path)
     {
+        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+            return @"\\" + path[8..];
+        if (path.StartsWith(@"\??\UNC\", StringComparison.OrdinalIgnoreCase))
+            return @"\\" + path[8..];
         if (path.StartsWith(@"\\?\", StringComparison.Ordinal))
         {
             return path.Substring(4);

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using Microsoft.Win32;
 using WhyCantIDelete.Models;
 
@@ -26,85 +26,99 @@ public static class ShellContextMenuService
     /// <summary>
     /// True only when the per-user file verb exists and still points at this executable.
     /// </summary>
+    public static string? LastError { get; private set; }
+
     public static bool IsRegistered()
     {
         try
         {
-            using RegistryKey? commandKey = Registry.CurrentUser.OpenSubKey(FileVerbCommandPath, writable: false);
-
-            if (commandKey is null)
-            {
-                return false;
-            }
-
-            string? command = commandKey.GetValue(null) as string;
-
-            if (string.IsNullOrWhiteSpace(command))
-            {
-                return false;
-            }
-
-            string? executablePath = AppInfo.ExecutablePath;
-
-            return !string.IsNullOrWhiteSpace(executablePath) &&
-                   command.IndexOf(executablePath, StringComparison.OrdinalIgnoreCase) >= 0;
+            using var transaction = PersistentFile.Acquire(System.IO.Path.Combine(AppInfo.DataDirectory, "shell-registration"));
+            return Matches(FileVerbRootPath, FileVerbCommandPath) && Matches(DirectoryVerbRootPath, DirectoryVerbCommandPath);
         }
-        catch
-        {
-            // An unreadable registry view is reported as "not registered".
-            return false;
-        }
+        catch { return false; }
     }
 
-    /// <summary>
-    /// Creates or removes the per-user Explorer verbs for files and directories.
-    /// </summary>
+    private static bool Matches(string rootPath, string commandPath)
+    {
+        using var root = Registry.CurrentUser.OpenSubKey(rootPath);
+        using var command = Registry.CurrentUser.OpenSubKey(commandPath);
+        return string.Equals(command?.GetValue(null) as string, VerbCommandLine, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(root?.GetValue(null) as string, VerbDisplayName, StringComparison.Ordinal) &&
+            string.Equals(root?.GetValue("Icon") as string, VerbIconSource, StringComparison.OrdinalIgnoreCase);
+    }
+
     public static OperationOutcome SetEnabled(bool enabled)
     {
         try
         {
-            if (enabled)
+            using var transaction = PersistentFile.Acquire(System.IO.Path.Combine(AppInfo.DataDirectory, "shell-registration"));
+            // Capture both keys before any write; failure leaves their previous state recoverable.
+            Snapshot? files = Capture(FileVerbRootPath);
+            Snapshot? directories = Capture(DirectoryVerbRootPath);
+            try
             {
-                WriteVerb(FileVerbRootPath, FileVerbCommandPath);
-                WriteVerb(DirectoryVerbRootPath, DirectoryVerbCommandPath);
-                return OperationOutcome.Ok("Explorer context menu enabled.");
+                if (enabled)
+                {
+                    WriteVerb(FileVerbRootPath, FileVerbCommandPath);
+                    WriteVerb(DirectoryVerbRootPath, DirectoryVerbCommandPath);
+                    if (!Matches(FileVerbRootPath, FileVerbCommandPath) || !Matches(DirectoryVerbRootPath, DirectoryVerbCommandPath))
+                        throw new InvalidOperationException("The Explorer registrations could not be verified.");
+                }
+                else
+                {
+                    // Remove stale/partial CoreFixKit keys even if they point at an old executable.
+                    Registry.CurrentUser.DeleteSubKeyTree(FileVerbRootPath, false);
+                    Registry.CurrentUser.DeleteSubKeyTree(DirectoryVerbRootPath, false);
+                }
+                LastError = null;
+                return OperationOutcome.Ok(enabled ? "Explorer context menu enabled." : "Explorer context menu removed.");
             }
-
-            Registry.CurrentUser.DeleteSubKeyTree(FileVerbRootPath, throwOnMissingSubKey: false);
-            Registry.CurrentUser.DeleteSubKeyTree(DirectoryVerbRootPath, throwOnMissingSubKey: false);
-            return OperationOutcome.Ok("Explorer context menu removed.");
+            catch (Exception ex)
+            {
+                var failures = new System.Collections.Generic.List<string>();
+                try { Restore(FileVerbRootPath, files); } catch (Exception rollback) { failures.Add(rollback.Message); }
+                try { Restore(DirectoryVerbRootPath, directories); } catch (Exception rollback) { failures.Add(rollback.Message); }
+                LastError = ex.Message + (failures.Count == 0 ? " Previous registrations restored." : " Rollback incomplete: " + string.Join("; ", failures));
+                return OperationOutcome.Fail("Could not update Explorer context menu: " + LastError);
+            }
         }
         catch (Exception ex)
         {
+            LastError = ex.Message;
             return OperationOutcome.Fail("Could not update Explorer context menu: " + ex.Message);
         }
     }
 
-    /// <summary>
-    /// Keeps the registry in sync with the persisted preference at startup.
-    /// Failures are swallowed so a locked-down profile never blocks the app.
-    /// </summary>
     public static void SyncWithSetting(bool enabled)
     {
-        try
-        {
-            if (enabled)
-            {
-                // Refreshing on every launch keeps the command line valid if the
-                // executable was moved or the build output path changed.
-                SetEnabled(true);
-                return;
-            }
+        OperationOutcome result = SetEnabled(enabled);
+        if (!result.Success) System.Diagnostics.Trace.TraceWarning("CoreFixKit shell registration: {0}", result.Message);
+    }
 
-            if (IsRegistered())
-            {
-                SetEnabled(false);
-            }
-        }
-        catch
-        {
-            // Startup must never be interrupted by shell integration state.
-        }
+    private sealed record ValueSnapshot(string Name, object Value, RegistryValueKind Kind);
+    private sealed record Snapshot(ValueSnapshot[] Values, System.Collections.Generic.Dictionary<string, Snapshot> Children);
+
+    private static Snapshot? Capture(string path, int depth = 0)
+    {
+        if (depth > 8) throw new InvalidOperationException("Unexpected registry subtree below the CoreFixKit menu key.");
+        using var key = Registry.CurrentUser.OpenSubKey(path);
+        if (key is null) return null;
+        var values = key.GetValueNames().Select(name => new ValueSnapshot(name,
+            key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames)
+                ?? throw new InvalidOperationException("A menu registry value could not be read."), key.GetValueKind(name))).ToArray();
+        var children = new System.Collections.Generic.Dictionary<string, Snapshot>(StringComparer.OrdinalIgnoreCase);
+        foreach (string child in key.GetSubKeyNames()) children[child] = Capture(path + "\\" + child, depth + 1)!;
+        return new Snapshot(values, children);
+    }
+
+    private static void Restore(string path, Snapshot? snapshot)
+    {
+        Registry.CurrentUser.DeleteSubKeyTree(path, false);
+        if (snapshot is null) return;
+        using var key = Registry.CurrentUser.CreateSubKey(path, true)
+            ?? throw new InvalidOperationException("Could not restore the previous menu key.");
+        foreach (var value in snapshot.Values) key.SetValue(value.Name, value.Value, value.Kind);
+        foreach (var child in snapshot.Children) Restore(path + "\\" + child.Key, child.Value);
     }
 
     private static void WriteVerb(string rootPath, string commandPath)

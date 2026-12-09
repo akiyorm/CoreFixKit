@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -25,6 +25,7 @@ public sealed class AppSettings : INotifyPropertyChanged
     private bool _runAtStartup;
 
     public event PropertyChangedEventHandler? PropertyChanged;
+    public event Action<string>? SaveFailed;
 
     public static string SettingsDirectory => AppInfo.DataDirectory;
 
@@ -180,12 +181,20 @@ public sealed class AppSettings : INotifyPropertyChanged
         return settings;
     }
 
-    public void Save()
+    public string? LastSaveError { get; private set; }
+
+    public void Save([CallerMemberName] string? changedProperty = null)
     {
         try
         {
             Directory.CreateDirectory(SettingsDirectory);
 
+            using var transaction = PersistentFile.Acquire(SettingsFilePath);
+            string source = File.Exists(SettingsFilePath) ? SettingsFilePath : AppInfo.LegacySettingsFilePath;
+            var current = File.Exists(source)
+                ? JsonSerializer.Deserialize<SettingsData>(File.ReadAllText(source), SerializerOptions)
+                    ?? throw new InvalidDataException("The existing preferences could not be read.")
+                : new SettingsData();
             var data = new SettingsData
             {
                 SendToRecycleBin = _sendToRecycleBin,
@@ -196,10 +205,21 @@ public sealed class AppSettings : INotifyPropertyChanged
                 RunAtStartup = _runAtStartup
             };
 
-            File.WriteAllText(SettingsFilePath, JsonSerializer.Serialize(data, SerializerOptions));
+            // A property setter changes only that property; preserve other instances' preferences.
+            if (changedProperty is not null && changedProperty != nameof(Save))
+            {
+                var property = typeof(SettingsData).GetProperty(changedProperty);
+                if (property is not null) property.SetValue(current, property.GetValue(data));
+                data = current;
+            }
+            PersistentFile.Write(SettingsFilePath, JsonSerializer.Serialize(data, SerializerOptions));
+            LastSaveError = null;
         }
-        catch
+        catch (Exception ex)
         {
+            LastSaveError = ex.Message;
+            SaveFailed?.Invoke(ex.Message);
+            System.Diagnostics.Trace.TraceError("CoreFixKit settings could not be saved: {0}", ex.Message);
             // Preferences are best effort; a read-only profile must not crash the application.
         }
     }

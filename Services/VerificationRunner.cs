@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using WhyCantIDelete.Models;
@@ -42,7 +42,7 @@ public static class VerificationRunner
 
             var payload = new
             {
-                success = true,
+                success = result.TargetExists,
                 targetPath = result.TargetPath,
                 targetExists = result.TargetExists,
                 isDirectory = result.TargetIsDirectory,
@@ -91,7 +91,7 @@ public static class VerificationRunner
             };
 
             WriteJson(payload);
-            return 0;
+            return result.TargetExists ? 0 : 1;
         }
         catch (Exception ex)
         {

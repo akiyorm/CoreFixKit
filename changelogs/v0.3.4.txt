@@ -1,0 +1,11 @@
+v0.3.4 (2026-12-10) - Minor: Security, Reliability & Analysis Hardening Updates
++ Added: DeleteFixDeletionScope — blocks junction/symlink traversal across delete, recycle, attribute, and reboot operations
++ Added: VerifiedProcess & immutable termination plans — prevents PID reuse and ensures suspended processes resume on failure
++ Added: PersistentFile — atomic, cross-process-safe writes for settings, action journal, and crash history
++ Added: Regression tests (DeleteFixDeletionScopeTests, P1SafetyTests, P2ReliabilityTests)
+~ Changed: DeleteFix locking & services — validates handle identity before closing, verifies live service host PIDs, and runs scans asynchronously
+~ Changed: CoreFixLib PE & runtime audit — enforces strict PE/export/forwarder validation, ARM64/API Set checks, and isolated DACL-protected runtime staging
+~ Changed: CrashFix & CrashSentinel — separates passive file inspection from Launch & Monitor, preserves existing WER LocalDumps settings, and tracks historical dump module identity
+~ Changed: Support bundle & CLI/UI — strips PII/paths/raw logs from support ZIPs, fixes SemVer update checks, and aligns CLI exit codes and JSON schemas
+~ Fixed: Mojibake character encoding in live-monitoring exit titles and UCRT guidance text
+- Removed: Implicit EXE launching on CrashFix drag-and-drop, taskkill tree fallback, and raw log/history copying in support bundles

@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
 using System.Windows;
@@ -60,6 +60,8 @@ public partial class MainWindow : Window
         _settings = AppSettings.Load();
         _viewModel = new MainViewModel(_settings);
         DataContext = _viewModel;
+        _settings.SaveFailed += message => Dispatcher.BeginInvoke(new Action(() =>
+            ShowToast("Preference changed for this session, but could not be saved: " + message, StatusKind.Warning)));
 
         DeleteFixPageView.Visibility = Visibility.Collapsed;
         CoreFixLibPageView.Visibility = Visibility.Visible;
@@ -190,27 +192,25 @@ public partial class MainWindow : Window
         sentinel.Dispose();
     }
 
-    private void OnCrashReportDetected(string path) => _ = HandleDetectedCrashAsync(path);
+    private Task<bool> OnCrashReportDetected(string path) => HandleDetectedCrashAsync(path);
 
     /// <summary>
     /// A crash landed while the window may be closed. Analyze it off the UI thread, append it to
     /// the diary (the store de-duplicates), then raise exactly one notification for a new record.
     /// </summary>
-    private async Task HandleDetectedCrashAsync(string path)
+    private async Task<bool> HandleDetectedCrashAsync(string path)
     {
         try
         {
             CrashAnalysisResult result = await _crashAnalysis.AnalyzeAsync(path).ConfigureAwait(false);
             if (!result.Success)
             {
-                return;
+                return false;
             }
 
-            bool isNew = CrashHistory.Default.Record(result);
-            if (!isNew)
-            {
-                return;
-            }
+            CrashHistoryWriteStatus status = CrashHistory.Default.RecordWithStatus(result, out _);
+            if (status != CrashHistoryWriteStatus.Recorded)
+                return status is CrashHistoryWriteStatus.AlreadyRecorded or CrashHistoryWriteStatus.NotEligible;
 
             await Dispatcher.InvokeAsync(() =>
             {
@@ -223,10 +223,12 @@ public partial class MainWindow : Window
 
                 _tray?.ShowCrashNotification(title, result.ExceptionCodeText + "  ·  " + result.FaultingModuleText);
             });
+            return true;
         }
         catch
         {
-            // The sentinel must never surface an exception into the UI thread.
+            // A failed analysis/recording remains eligible for a bounded retry.
+            return false;
         }
     }
 
@@ -418,6 +420,8 @@ public partial class MainWindow : Window
         {
             _viewModel.StatusText = "Ready. Choose a file or folder to inspect.";
         }
+
+        _ = RunWatchlistStartupCheckAsync();
     }
 
     private void Window_Closing(object? sender, CancelEventArgs e)
@@ -684,6 +688,10 @@ public partial class MainWindow : Window
             if (page == AppPage.CrashFix)
             {
                 _ = CrashFixPageView.OnActivatedAsync();
+            }
+            else if (page == AppPage.Settings)
+            {
+                RefreshActionJournal();
             }
         }
         finally
@@ -1047,7 +1055,7 @@ public partial class MainWindow : Window
         else if (_viewModel.CurrentPage == AppPage.CrashFix)
         {
             DropOverlayHeadline.Text = "Drop to analyze the crash";
-            DropOverlaySubtitle.Text = ".wer report, .dmp minidump or .exe to monitor";
+            DropOverlaySubtitle.Text = ".wer report or .dmp minidump";
         }
         else if (_viewModel.IsSettingsPage || _viewModel.CurrentPage == AppPage.Updates)
         {
@@ -1407,6 +1415,115 @@ public partial class MainWindow : Window
         }
 
         ShowToast(outcome.Message, StatusKind.Success);
+    }
+
+    // ------------------------------------------------------------------ support bundle / action journal
+
+    private async void CreateSupportBundle_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Save the CoreFixKit support bundle",
+            Filter = "Zip archive (*.zip)|*.zip",
+            DefaultExt = ".zip",
+            AddExtension = true,
+            FileName = SupportBundleService.BuildSuggestedFileName(),
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)
+        };
+
+        if (dialog.ShowDialog(this) != true)
+        {
+            return;
+        }
+
+        try
+        {
+            SupportBundleResult result = await SupportBundleService.CreateAsync(dialog.FileName);
+
+            ShowToast(
+                result.Success
+                    ? $"Support bundle: {Path.GetFileName(result.BundlePath)} · {result.FileCount} file(s) · {result.HostSummary}"
+                    : result.Message,
+                result.Success ? StatusKind.Success : StatusKind.Error);
+        }
+        catch (Exception ex)
+        {
+            ShowToast("Support bundle failed: " + ex.Message, StatusKind.Error);
+        }
+    }
+
+    private void RefreshActionJournal()
+    {
+        if (ActionJournalList is null)
+        {
+            return;
+        }
+
+        IReadOnlyList<ActionJournalEntry> entries = ActionLog.Default.Load(12);
+        ActionJournalList.ItemsSource = entries;
+        ActionJournalSummary.Text = ActionLog.Default.GetStats().SummaryText;
+        ActionJournalEmpty.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void ActionJournalUndo_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: ActionJournalEntry entry })
+        {
+            return;
+        }
+
+        OperationOutcome outcome;
+
+        try
+        {
+            outcome = await Task.Run(() => ActionLog.Default.Undo(entry));
+        }
+        catch (Exception ex)
+        {
+            outcome = OperationOutcome.Fail("Undo failed: " + ex.Message);
+        }
+
+        ShowToast(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
+        RefreshActionJournal();
+        CoreFixLibPageView.RefreshWatchlist();
+    }
+
+    /// <summary>
+    /// One silent fingerprint check at start-up (never a scheduled task and never a poll loop).
+    /// Only a real difference raises a tray notification.
+    /// </summary>
+    private async Task RunWatchlistStartupCheckAsync()
+    {
+        try
+        {
+            if (AppWatchlist.Default.Load().Entries.Count == 0)
+            {
+                return;
+            }
+
+            WatchlistCheckResult result = await AppWatchlist.Default.CheckAllAsync();
+
+            if (!result.HasChanges)
+            {
+                CoreFixLibPageView.RefreshWatchlist();
+                return;
+            }
+
+            if (_tray is not null)
+            {
+                _tray.ShowCrashNotification("CoreFixKit watchlist", result.NotificationText);
+            }
+            else
+            {
+                ShowToast("Watchlist: " + result.NotificationText, StatusKind.Warning);
+            }
+
+            CoreFixLibPageView.RefreshWatchlist();
+        }
+        catch
+        {
+            // A watchlist check is advisory; it must never disturb start-up.
+        }
     }
 
     private void AdminPill_Click(object sender, RoutedEventArgs e)

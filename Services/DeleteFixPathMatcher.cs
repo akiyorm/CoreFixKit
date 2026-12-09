@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using WhyCantIDelete.Interop;
 
 namespace WhyCantIDelete.Services;
@@ -58,6 +58,7 @@ internal static class DeleteFixPathMatcher
             // Keep best-effort normalized form.
         }
 
-        return value.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string root = Path.GetPathRoot(value) ?? string.Empty;
+        return value.Length <= root.Length ? root : value.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
     }
 }

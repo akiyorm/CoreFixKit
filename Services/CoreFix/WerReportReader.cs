@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text;
 using WhyCantIDelete.Models.CoreFix;
 
@@ -68,6 +68,7 @@ public static class WerReportReader
         if (eventType.StartsWith("APPCRASH", StringComparison.OrdinalIgnoreCase) ||
             eventType.StartsWith("MoAppCrash", StringComparison.OrdinalIgnoreCase) ||
             eventType.StartsWith("HANG", StringComparison.OrdinalIgnoreCase) ||
+            eventType.StartsWith("AppHang", StringComparison.OrdinalIgnoreCase) ||
             eventType.Equals("BEX", StringComparison.OrdinalIgnoreCase) ||
             eventType.Equals("BEX64", StringComparison.OrdinalIgnoreCase))
         {
@@ -103,10 +104,10 @@ public static class WerReportReader
                 // A single unreadable report must never abort the inventory.
             }
 
-            if (records.Count >= boundedLimit * 4)
-            {
-                break;
-            }
+            // Retain the newest bounded set after each batch, rather than stopping before sorting.
+            if (records.Count > boundedLimit * 2)
+                records = records.OrderByDescending(record => record.EventTimeLocal ?? DateTime.MinValue)
+                    .Take(boundedLimit).ToList();
         }
 
         return records
@@ -119,7 +120,7 @@ public static class WerReportReader
     /// Standard WER folders that exist on this PC. Exposed so the tray sentinel can watch exactly
     /// the same roots the inventory scan reads, without duplicating the path logic.
     /// </summary>
-    public static IReadOnlyList<string> GetStandardReportDirectories()
+    public static IReadOnlyList<string> GetStandardReportDirectories(bool includeMissing = false)
     {
         var existing = new List<string>();
 
@@ -127,7 +128,7 @@ public static class WerReportReader
         {
             try
             {
-                if (Directory.Exists(root))
+                if (includeMissing || Directory.Exists(root))
                 {
                     existing.Add(root);
                 }
@@ -183,42 +184,42 @@ public static class WerReportReader
     private static IEnumerable<string> EnumerateReportFiles()
     {
         foreach (string root in BuildSearchRoots())
+            foreach (string file in EnumerateAccessibleFiles(root, "Report.wer"))
+                yield return file;
+    }
+
+    internal static IEnumerable<string> EnumerateAccessibleFiles(string root, string pattern, int maxEntries = int.MaxValue)
+    {
+        // A lazy iterator is scoped to each directory. An inaccessible branch never ends other branches.
+        var pending = new Stack<string>();
+        pending.Push(root);
+        int visited = 0;
+        while (pending.Count > 0)
         {
-            IEnumerable<string> files;
+            string current = pending.Pop();
+            IEnumerator<string> enumerator;
             try
             {
-                if (!Directory.Exists(root))
-                {
-                    continue;
-                }
-
-                files = Directory.EnumerateFiles(root, "Report.wer", SearchOption.AllDirectories);
+                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) continue;
+                enumerator = Directory.EnumerateFileSystemEntries(current).GetEnumerator();
             }
-            catch
+            catch { continue; }
+            using (enumerator)
             {
-                continue;
-            }
-
-            // Enumeration itself is lazy and can throw mid-iteration on protected folders.
-            using IEnumerator<string> enumerator = files.GetEnumerator();
-            while (true)
-            {
-                bool moved;
-                try
+                while (true)
                 {
-                    moved = enumerator.MoveNext();
+                    string entry;
+                    try { if (!enumerator.MoveNext()) break; entry = enumerator.Current; }
+                    catch { break; }
+                    if (++visited > maxEntries) yield break;
+                    FileAttributes attributes;
+                    try { attributes = File.GetAttributes(entry); }
+                    catch { continue; }
+                    if ((attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    if ((attributes & FileAttributes.Directory) != 0) pending.Push(entry);
+                    else if (System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(pattern, Path.GetFileName(entry), ignoreCase: true))
+                        yield return entry;
                 }
-                catch
-                {
-                    break;
-                }
-
-                if (!moved)
-                {
-                    break;
-                }
-
-                yield return enumerator.Current;
             }
         }
     }

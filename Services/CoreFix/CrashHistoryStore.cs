@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -11,6 +11,8 @@ using WhyCantIDelete.Models;
 using WhyCantIDelete.Models.CoreFix;
 
 namespace WhyCantIDelete.Services.CoreFix;
+
+public enum CrashHistoryWriteStatus { Recorded, AlreadyRecorded, NotEligible, Failed }
 
 /// <summary>
 /// Append-only crash diary stored as JSON Lines under
@@ -42,6 +44,8 @@ public sealed class CrashHistoryStore
 
     public int MaxEntries { get; }
 
+    public string? LastError { get; private set; }
+
     /// <summary>Newest first. Unreadable or malformed lines are skipped.</summary>
     public IReadOnlyList<CrashHistoryEntry> Load(int max = 200)
     {
@@ -61,45 +65,46 @@ public sealed class CrashHistoryStore
     /// result carries no usable identity, or when the file cannot be written.
     /// </summary>
     public bool Record(CrashAnalysisResult result)
+        => RecordWithStatus(result, out _) == CrashHistoryWriteStatus.Recorded;
+
+    public CrashHistoryWriteStatus RecordWithStatus(CrashAnalysisResult result, out string? error)
     {
+        error = null;
         CrashHistoryEntry? entry = CreateEntry(result);
         if (entry is null)
         {
-            return false;
+            return CrashHistoryWriteStatus.NotEligible;
         }
 
         lock (_gate)
         {
             try
             {
+                using var transaction = PersistentFile.Acquire(FilePath);
                 List<CrashHistoryEntry> existing = ReadAllUnlocked();
+                if (LastError is not null) throw new IOException("Existing crash history cannot be read safely: " + LastError);
 
                 if (existing.Any(item => string.Equals(item.Id, entry.Id, StringComparison.Ordinal)))
                 {
-                    return false;
+                    return CrashHistoryWriteStatus.AlreadyRecorded;
                 }
 
                 Directory.CreateDirectory(Path.GetDirectoryName(FilePath) ?? AppInfo.DataDirectory);
 
-                string line = JsonSerializer.Serialize(entry, SerializerOptions) + "\n";
-                File.AppendAllText(FilePath, line, new UTF8Encoding(false));
-
                 existing.Add(entry);
 
-                if (existing.Count > MaxEntries)
-                {
-                    RewriteUnlocked(existing
-                        .OrderByDescending(item => item.DisplayTimeLocal)
-                        .Take(MaxEntries)
-                        .Reverse()
-                        .ToList());
-                }
+                RewriteUnlocked(existing.OrderByDescending(item => item.DisplayTimeLocal)
+                    .Take(MaxEntries).Reverse().ToList());
+                LastError = null;
 
-                return true;
+                return CrashHistoryWriteStatus.Recorded;
             }
-            catch
+            catch (Exception ex)
             {
-                return false;
+                error = ex.Message;
+                LastError = ex.Message;
+                System.Diagnostics.Trace.TraceError("CoreFixKit persistence failed: {0}", ex.Message);
+                return CrashHistoryWriteStatus.Failed;
             }
         }
     }
@@ -111,6 +116,7 @@ public sealed class CrashHistoryStore
         {
             try
             {
+                using var transaction = PersistentFile.Acquire(FilePath);
                 if (File.Exists(FilePath))
                 {
                     File.Delete(FilePath);
@@ -128,7 +134,8 @@ public sealed class CrashHistoryStore
     /// <summary>Builds the persisted entry for one successful analysis, or null when it has no identity.</summary>
     internal static CrashHistoryEntry? CreateEntry(CrashAnalysisResult result)
     {
-        if (result is null || !result.Success)
+        if (result is null || !result.Success || result.Source == CrashSourceKind.LiveMonitor ||
+            (result.Source == CrashSourceKind.MiniDump && result.ExceptionCode is null))
         {
             return null;
         }
@@ -154,6 +161,7 @@ public sealed class CrashHistoryStore
                 CrashSourceKind.WerReport => "WER",
                 CrashSourceKind.MiniDump => "DUMP",
                 CrashSourceKind.LiveMonitor => "LIVE",
+                CrashSourceKind.KernelDump => "KERNEL",
                 _ => "UNKNOWN"
             },
             EventTimeUtc = result.EventTimeUtc,
@@ -186,6 +194,7 @@ public sealed class CrashHistoryStore
 
     private List<CrashHistoryEntry> ReadAllUnlocked()
     {
+        LastError = null;
         var entries = new List<CrashHistoryEntry>();
 
         try
@@ -216,9 +225,10 @@ public sealed class CrashHistoryStore
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Unreadable file: behave as an empty diary.
+            LastError = ex.Message;
+            // Never replace unreadable history with an empty document.
         }
 
         return entries;
@@ -226,7 +236,6 @@ public sealed class CrashHistoryStore
 
     private void RewriteUnlocked(List<CrashHistoryEntry> entries)
     {
-        string temporary = FilePath + ".tmp";
         var builder = new StringBuilder();
 
         foreach (CrashHistoryEntry entry in entries)
@@ -234,8 +243,7 @@ public sealed class CrashHistoryStore
             builder.Append(JsonSerializer.Serialize(entry, SerializerOptions)).Append('\n');
         }
 
-        File.WriteAllText(temporary, builder.ToString(), new UTF8Encoding(false));
-        File.Move(temporary, FilePath, overwrite: true);
+        PersistentFile.Write(FilePath, builder.ToString());
     }
 
     private static string SafeFileName(string? path)

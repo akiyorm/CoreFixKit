@@ -60,7 +60,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _privilegeText = "Standard User";
     private string _privilegeDetailText = "Restart to inspect protected processes and services.";
 
-    private string _updateStatusText = "CoreFixKit is up to date";
+    private string _updateStatusText = "Update status has not been checked.";
     private string? _releaseUrl;
 
     // Single source of truth for the displayed version. Seeded from the update
@@ -536,13 +536,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public string CurrentVersionText => $"v{_currentVersion}";
 
     /// <summary>
-    /// Numeric version shown by the update channel and the Updates page.
-    /// The -BETA suffix is reserved for the header badge.
-    /// </summary>
-    public string BaseVersion =>
-        _currentVersion.Replace("-BETA", string.Empty, StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
     /// Header badge text. Pulled from the same version data the update channel
     /// uses, so a new build automatically shows its real version everywhere.
     /// </summary>
@@ -556,7 +549,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
             _currentVersion = result.CurrentVersion;
             OnPropertyChanged(nameof(AppVersion));
             OnPropertyChanged(nameof(CurrentVersionText));
-            OnPropertyChanged(nameof(BaseVersion));
             OnPropertyChanged(nameof(VersionBadgeText));
         }
 

@@ -1,44 +1,55 @@
-# .NET / Visual Studio Derleme Çıktıları
-[Bb]in/
-[Oo]bj/
-[Dd]ebug/
-[Rr]elease/
-x64/
-x86/
-[Rr]eports/
-[Aa][Rr][Mm]/
-[Aa][Rr][Mm]64/
-bld/
-[Ll]og/
-[Ll]ogs/
+# COREFIXKIT — Repo ignore rules
 
-# Paketleme / Dağıtım Klasörü
+# Build output
+bin/
+obj/
 dist/
-publish/
 
-# Visual Studio & Rider Önbellek / Kullanıcı Ayarları
+# IDE / tooling state
 .vs/
-.idea/
 *.user
 *.suo
-*.userosscache
 *.sln.docstates
-*.cache
+
+# Runtime state written by CoreFixKit itself
+.corefix_quarantine/
+
+# Test artifacts
 TestResults/
 *.trx
 *.coverage
-*.coveragexml
+*.coverage.xml
+coverage*.json
+coverage*.xml
 
-# AI / CLI Araç Klasörleri ve Talimatları
-.opencode/
+# Personal
+/*.md
+!README.md
+!LICENSE.md
+!LICENSE.txt
+/.github/
+/.agents/
+/.agent/
+/agent/
+.claude/
+.cloud-attachments/
+.cursor/
 .freebuff/
-AGENTS.md
-
-# personal
-Notes.txt
-rapor41.txt
+/.cargo/
+/skills-lock.json
+/.cursorignore
+/[Rr]ules/
+/[Rr]ule/
+[Rr]eports/
 rapor*.txt
-
-# Windows Sistem Dosyaları
-Thumbs.db
-Desktop.ini
+[Ss]cripts/
+/*.txt
+/*.png
+/*.jpg
+/*.jpeg
+/*.log
+/*.bak
+/*.bac
+/*.ps1
+/*.bat
+/Self

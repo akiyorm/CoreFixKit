@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
@@ -41,7 +41,7 @@ public partial class UpdatesView : UserControl
 
             ToastRequested?.Invoke(
                 result.Summary,
-                result.UpdateAvailable ? StatusKind.Warning : StatusKind.Success);
+                !result.CheckSucceeded || result.UpdateAvailable ? StatusKind.Warning : StatusKind.Success);
         }
         catch (Exception ex)
         {

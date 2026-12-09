@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 using System.IO;
 using System.Text;
 
@@ -17,7 +17,7 @@ public sealed class PeExportTable
 
     public HashSet<int> ExportedOrdinals { get; } = new();
 
-    public Dictionary<string, string> ForwardedNames { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> ForwardedNames { get; } = new(StringComparer.Ordinal);
 
     public Dictionary<int, string> ForwardedOrdinals { get; } = new();
 }
@@ -53,6 +53,14 @@ public sealed class PeImageInfo
     public bool IsValid { get; set; }
 
     public string? Error { get; set; }
+
+    public bool IsPartial { get; set; }
+
+    public List<string> Warnings { get; } = new();
+
+    public uint TimeDateStamp { get; set; }
+
+    public uint SizeOfImage { get; set; }
 
     public ushort Machine { get; set; }
 
@@ -189,6 +197,7 @@ public static class PeBinaryParser
                 return info;
             }
 
+            info.TimeDateStamp = BinaryPrimitives.ReadUInt32LittleEndian(nt.AsSpan(8, 4));
             info.Machine = BinaryPrimitives.ReadUInt16LittleEndian(nt.AsSpan(4, 2));
             ushort sectionCount = BinaryPrimitives.ReadUInt16LittleEndian(nt.AsSpan(6, 2));
             ushort optionalHeaderSize = BinaryPrimitives.ReadUInt16LittleEndian(nt.AsSpan(20, 2));
@@ -239,9 +248,11 @@ public static class PeBinaryParser
                 return info;
             }
 
+            info.SizeOfImage = BinaryPrimitives.ReadUInt32LittleEndian(optional.AsSpan(56, 4));
             info.Subsystem = BinaryPrimitives.ReadUInt16LittleEndian(optional.AsSpan(68, 2));
             uint sizeOfHeaders = BinaryPrimitives.ReadUInt32LittleEndian(optional.AsSpan(60, 4));
 
+            if (sizeOfHeaders > length) throw new InvalidDataException("SizeOfHeaders exceeds the file.");
             uint directoryCount = BinaryPrimitives.ReadUInt32LittleEndian(
                 optional.AsSpan(is64 ? 108 : 92, 4));
 
@@ -259,9 +270,7 @@ public static class PeBinaryParser
 
                 int offset = dataDirectoryOffset + (index * 8);
                 if (offset + 8 > optional.Length)
-                {
-                    return (0, 0);
-                }
+                    throw new InvalidDataException("A declared data-directory entry is outside the optional header.");
 
                 return (
                     BinaryPrimitives.ReadUInt32LittleEndian(optional.AsSpan(offset, 4)),
@@ -274,11 +283,14 @@ public static class PeBinaryParser
             int sectionTableOffset = optionalStart + optionalHeaderSize;
             if (sectionCount > MaxSections)
             {
-                sectionCount = MaxSections;
+                throw new InvalidDataException("Section count exceeds the supported parsing limit.");
             }
 
             var sections = new List<Section>(sectionCount);
             byte[]? sectionTable = reader.Read(sectionTableOffset, sectionCount * 40);
+
+            if (sectionCount == 0 || sectionTable is null)
+                throw new InvalidDataException("The section table is empty or truncated.");
 
             if (sectionTable is not null)
             {
@@ -294,8 +306,27 @@ public static class PeBinaryParser
                 }
             }
 
-            long RvaToOffset(uint rva)
+            foreach (var section in sections)
+                if ((ulong)section.PointerToRawData + section.SizeOfRawData > (ulong)length ||
+                    (ulong)section.VirtualAddress + Math.Max(section.VirtualSize, section.SizeOfRawData) > (1UL << 32))
+                    throw new InvalidDataException("A section raw-data span exceeds the file.");
+
+            long RawBytesAvailable(uint rva)
             {
+                if (rva < sizeOfHeaders) return Math.Min((long)sizeOfHeaders - rva, length - rva);
+                foreach (Section section in sections)
+                {
+                    if (rva < section.VirtualAddress) continue;
+                    ulong delta = (ulong)rva - section.VirtualAddress;
+                    if (delta < section.SizeOfRawData)
+                        return Math.Min((long)(section.SizeOfRawData - delta), length - ((long)section.PointerToRawData + (long)delta));
+                }
+                return 0;
+            }
+
+            long RvaToOffset(uint rva, int count = 1)
+            {
+                if (count <= 0 || RawBytesAvailable(rva) < count) return -1;
                 if (rva < sizeOfHeaders && rva < length)
                 {
                     return rva;
@@ -309,7 +340,7 @@ public static class PeBinaryParser
                         continue;
                     }
 
-                    if (rva >= section.VirtualAddress && rva < section.VirtualAddress + span)
+                    if (rva >= section.VirtualAddress && (ulong)rva < (ulong)section.VirtualAddress + span)
                     {
                         uint delta = rva - section.VirtualAddress;
 
@@ -321,7 +352,7 @@ public static class PeBinaryParser
                             return -1;
                         }
 
-                        long offset = section.PointerToRawData + delta;
+                        long offset = (long)section.PointerToRawData + delta;
                         return offset >= 0 && offset < length ? offset : -1;
                     }
                 }
@@ -337,7 +368,7 @@ public static class PeBinaryParser
                     return null;
                 }
 
-                int available = (int)Math.Min(maxLength, length - offset);
+                int available = (int)Math.Min(maxLength, RawBytesAvailable(rva));
                 byte[]? buffer = reader.Read(offset, available);
 
                 if (buffer is null)
@@ -348,7 +379,7 @@ public static class PeBinaryParser
                 int end = Array.IndexOf(buffer, (byte)0);
                 if (end < 0)
                 {
-                    end = buffer.Length;
+                    throw new InvalidDataException("An image string is not terminated within its raw-data boundary.");
                 }
 
                 if (requirePrintable)
@@ -360,8 +391,7 @@ public static class PeBinaryParser
                         byte value = buffer[index];
                         if (value < 0x20 || value > 0x7E)
                         {
-                            end = index;
-                            break;
+                            throw new InvalidDataException("An image string contains non-ASCII bytes.");
                         }
                     }
                 }
@@ -404,6 +434,7 @@ public static class PeBinaryParser
                 return true;
             }
 
+            int totalThunks = 0;
             void WalkThunks(uint thunkRva, string moduleName, bool isDelay)
             {
                 if (thunkRva == 0)
@@ -415,16 +446,17 @@ public static class PeBinaryParser
 
                 for (int index = 0; index < MaxThunks; index++)
                 {
-                    long offset = RvaToOffset(thunkRva + (uint)(index * thunkSize));
+                    if (++totalThunks > 262144) throw new InvalidDataException("Total import work exceeds the image budget.");
+                    long offset = RvaToOffset(checked(thunkRva + (uint)(index * thunkSize)), thunkSize);
                     if (offset < 0)
                     {
-                        return;
+                        throw new InvalidDataException("An import thunk leaves its raw-data boundary.");
                     }
 
                     byte[]? raw = reader.Read(offset, thunkSize);
                     if (raw is null)
                     {
-                        return;
+                        throw new InvalidDataException("An import thunk is truncated.");
                     }
 
                     ulong value = is64
@@ -465,10 +497,11 @@ public static class PeBinaryParser
                     // a plausible-looking but unrelated offset.
                     if (value > uint.MaxValue - 2)
                     {
-                        continue;
+                        throw new InvalidDataException("An import name RVA exceeds the image address range.");
                     }
 
                     string? symbol = ReadAsciiName((uint)value + 2, MaxNameLength, requirePrintable: false);
+                    if (string.IsNullOrWhiteSpace(symbol)) throw new InvalidDataException("An import name is unreadable.");
                     if (!string.IsNullOrWhiteSpace(symbol))
                     {
                         info.Imports.Add(new PeImportReference
@@ -479,10 +512,12 @@ public static class PeBinaryParser
                         });
                     }
                 }
+                throw new InvalidDataException("Import thunk terminator was not found within the parsing limit.");
             }
 
             void WalkImportDirectory(
                 uint descriptorRva,
+                uint directorySize,
                 int descriptorLimit,
                 List<string> modules,
                 bool isDelay)
@@ -494,19 +529,22 @@ public static class PeBinaryParser
 
                 int descriptorSize = isDelay ? 32 : 20;
 
-                for (int index = 0; index < descriptorLimit; index++)
+                int limit = (int)Math.Min((uint)descriptorLimit, directorySize / (uint)descriptorSize);
+                for (int index = 0; index < limit; index++)
                 {
-                    long offset = RvaToOffset(descriptorRva + (uint)(index * descriptorSize));
+                    long offset = RvaToOffset(checked(descriptorRva + (uint)(index * descriptorSize)), descriptorSize);
                     if (offset < 0)
                     {
-                        return;
+                        throw new InvalidDataException("The declared import descriptor is invalid or truncated.");
                     }
 
                     byte[]? descriptor = reader.Read(offset, descriptorSize);
                     if (descriptor is null)
                     {
-                        return;
+                        throw new InvalidDataException("The declared import descriptor is invalid or truncated.");
                     }
+
+                    if (descriptor.All(value => value == 0)) return;
 
                     uint nameRva;
                     uint nameTableRva;
@@ -521,7 +559,7 @@ public static class PeBinaryParser
 
                         if (rawName == 0)
                         {
-                            return;
+                            throw new InvalidDataException("The declared import descriptor is invalid or truncated.");
                         }
 
                         // grAttrs bit 0: 1 => RVA-based descriptor, 0 => legacy VA-based.
@@ -531,13 +569,13 @@ public static class PeBinaryParser
                         {
                             // Unconvertible legacy address: stop delay-import parsing for
                             // this image instead of failing the whole PE parse.
-                            return;
+                            throw new InvalidDataException("The declared import descriptor is invalid or truncated.");
                         }
 
                         uint chosenTable = rawNameTable != 0 ? rawNameTable : rawFirstThunk;
                         nameTableRva = TryNormalizeDelayAddress(chosenTable, rvaBased, out uint tableRva)
                             ? tableRva
-                            : 0;
+                            : throw new InvalidDataException("The delay import thunk address is unsupported.");
                         firstThunkRva = nameTableRva;
                     }
                     else
@@ -548,13 +586,14 @@ public static class PeBinaryParser
 
                         if (rawName == 0)
                         {
-                            return;
+                            throw new InvalidDataException("The declared import descriptor is invalid or truncated.");
                         }
 
                         nameRva = rawName;
                         nameTableRva = rawNameTable != 0 ? rawNameTable : rawFirstThunk;
                         firstThunkRva = nameTableRva;
                     }
+                    if (firstThunkRva == 0) throw new InvalidDataException("The import descriptor has no readable thunk table.");
 
                     string? module = isDelay
                         ? ReadAsciiName(nameRva, MaxDelayNameLength, requirePrintable: true)
@@ -562,13 +601,13 @@ public static class PeBinaryParser
 
                     if (string.IsNullOrWhiteSpace(module))
                     {
-                        continue;
+                        throw new InvalidDataException("An import module name is unreadable.");
                     }
 
                     module = Path.GetFileName(module.Trim());
                     if (string.IsNullOrWhiteSpace(module))
                     {
-                        continue;
+                        throw new InvalidDataException("An import module name is unreadable.");
                     }
 
                     if (!modules.Contains(module, StringComparer.OrdinalIgnoreCase))
@@ -578,13 +617,18 @@ public static class PeBinaryParser
 
                     WalkThunks(firstThunkRva, module, isDelay);
                 }
+                throw new InvalidDataException("Import descriptor terminator was not found within the declared directory and parsing limit.");
             }
 
             var importDirectory = Directory(1);
             var delayDirectory = Directory(13);
             var exportDirectory = Directory(0);
 
-            WalkImportDirectory(importDirectory.Rva, MaxDescriptors, info.ImportModules, isDelay: false);
+            foreach (var directory in new[] { importDirectory, delayDirectory, exportDirectory })
+                if ((ulong)directory.Rva + directory.Size > (1UL << 32))
+                    throw new InvalidDataException("A data-directory RVA span overflows the image address range.");
+
+            WalkImportDirectory(importDirectory.Rva, importDirectory.Size, MaxDescriptors, info.ImportModules, isDelay: false);
 
             // Data Directory #13 is optional: an empty entry (or one whose RVA does not map
             // into any raw section) describes a valid image without delay-load imports.
@@ -594,15 +638,25 @@ public static class PeBinaryParser
             {
                 WalkImportDirectory(
                     delayDirectory.Rva,
+                    delayDirectory.Size,
                     MaxDelayDescriptors,
                     info.DelayLoadModules,
                     isDelay: true);
             }
 
+            if (delayDirectory.Rva != 0 && delayDirectory.Size != 0 && RvaToOffset(delayDirectory.Rva) < 0)
+            {
+                info.IsPartial = true;
+                info.Warnings.Add("Delay-import directory has no raw data and could not be verified.");
+            }
+
             // ---- IMAGE_DIRECTORY_ENTRY_EXPORT (index 0, Data Directory [0]) ----
             if (exportDirectory.Rva != 0 && exportDirectory.Size != 0)
             {
-                long exportDirOffset = RvaToOffset(exportDirectory.Rva);
+                if (exportDirectory.Size < 40) throw new InvalidDataException("Export directory is smaller than its header.");
+                long exportDirOffset = RvaToOffset(exportDirectory.Rva, 40);
+                if (exportDirOffset < 0)
+                    throw new InvalidDataException("The export directory does not map to file data.");
                 if (exportDirOffset >= 0)
                 {
                     const int exportHeaderSize = 40;
@@ -610,6 +664,8 @@ public static class PeBinaryParser
                     const int maxExportedFunctions = 65536;
 
                     byte[]? exportHeader = reader.Read(exportDirOffset, exportHeaderSize);
+                    if (exportHeader is null)
+                        throw new InvalidDataException("The export header is truncated.");
                     if (exportHeader is not null)
                     {
                         uint exportBase = BinaryPrimitives.ReadUInt32LittleEndian(exportHeader.AsSpan(16, 4));
@@ -618,6 +674,10 @@ public static class PeBinaryParser
                         uint addressOfFunctionsRva = BinaryPrimitives.ReadUInt32LittleEndian(exportHeader.AsSpan(28, 4));
                         uint addressOfNamesRva = BinaryPrimitives.ReadUInt32LittleEndian(exportHeader.AsSpan(32, 4));
                         uint addressOfOrdinalsRva = BinaryPrimitives.ReadUInt32LittleEndian(exportHeader.AsSpan(36, 4));
+                        if (numberOfFunctions > maxExportedFunctions || numberOfNames > maxExportedNames ||
+                            (numberOfFunctions > 0 && addressOfFunctionsRva == 0) ||
+                            (numberOfNames > 0 && (addressOfNamesRva == 0 || addressOfOrdinalsRva == 0)))
+                            throw new InvalidDataException("The export table is invalid or exceeds the verified parsing limit.");
 
                         var exports = new PeExportTable
                         {
@@ -627,20 +687,25 @@ public static class PeBinaryParser
                         };
 
                         uint exportDirStart = exportDirectory.Rva;
-                        uint exportDirEnd = exportDirectory.Rva + exportDirectory.Size;
+                        ulong exportDirEnd = (ulong)exportDirectory.Rva + exportDirectory.Size;
 
                         bool IsForwarderRva(uint functionRva)
                             => functionRva >= exportDirStart && functionRva < exportDirEnd;
 
-                        long functionTableOffset = RvaToOffset(addressOfFunctionsRva);
-                        long namePointerTableOffset = RvaToOffset(addressOfNamesRva);
-                        long ordinalTableOffset = RvaToOffset(addressOfOrdinalsRva);
+                        long functionTableOffset = RvaToOffset(addressOfFunctionsRva, checked((int)numberOfFunctions * 4));
+                        long namePointerTableOffset = RvaToOffset(addressOfNamesRva, checked((int)numberOfNames * 4));
+                        long ordinalTableOffset = RvaToOffset(addressOfOrdinalsRva, checked((int)numberOfNames * 2));
+                        if ((numberOfFunctions > 0 && functionTableOffset < 0) ||
+                            (numberOfNames > 0 && (namePointerTableOffset < 0 || ordinalTableOffset < 0)))
+                            throw new InvalidDataException("An export table does not map to file data.");
 
                         if (functionTableOffset >= 0 && numberOfFunctions > 0)
                         {
                             int boundedFunctions = (int)Math.Min(numberOfFunctions, maxExportedFunctions);
                             byte[]? functionTable = reader.Read(functionTableOffset, boundedFunctions * 4);
 
+                            if (functionTable is null)
+                                throw new InvalidDataException("The export function table is truncated.");
                             if (functionTable is not null)
                             {
                                 for (int functionIndex = 0; functionIndex < boundedFunctions; functionIndex++)
@@ -653,12 +718,13 @@ public static class PeBinaryParser
                                         continue;
                                     }
 
-                                    int ordinal = unchecked((int)(exportBase + (uint)functionIndex));
+                                    int ordinal = checked((int)((ulong)exportBase + (uint)functionIndex));
                                     exports.ExportedOrdinals.Add(ordinal);
 
                                     if (IsForwarderRva(functionRva))
                                     {
-                                        string? forwarder = ReadAsciiName(functionRva, MaxNameLength, requirePrintable: false);
+                                        string? forwarder = ReadAsciiName(functionRva, (int)Math.Min((ulong)MaxNameLength, exportDirEnd - functionRva), requirePrintable: true);
+                                        if (string.IsNullOrWhiteSpace(forwarder)) throw new InvalidDataException("An export forwarder is invalid.");
                                         if (!string.IsNullOrWhiteSpace(forwarder))
                                         {
                                             exports.ForwardedOrdinals[ordinal] = forwarder;
@@ -676,6 +742,8 @@ public static class PeBinaryParser
                             byte[]? namePointers = reader.Read(namePointerTableOffset, boundedNames * 4);
                             byte[]? nameOrdinals = reader.Read(ordinalTableOffset, boundedNames * 2);
 
+                            if (namePointers is null || nameOrdinals is null)
+                                throw new InvalidDataException("The export name or ordinal table is truncated.");
                             if (namePointers is not null && nameOrdinals is not null)
                             {
                                 for (int nameIndex = 0; nameIndex < boundedNames; nameIndex++)
@@ -686,17 +754,15 @@ public static class PeBinaryParser
 
                                     if (string.IsNullOrWhiteSpace(exportedName))
                                     {
-                                        continue;
+                                        throw new InvalidDataException("An export name could not be read.");
                                     }
-
-                                    exports.ExportedNames.Add(exportedName);
 
                                     ushort functionIndex = BinaryPrimitives.ReadUInt16LittleEndian(
                                         nameOrdinals.AsSpan(nameIndex * 2, 2));
 
                                     if (functionIndex >= numberOfFunctions || functionTableOffset < 0)
                                     {
-                                        continue;
+                                        throw new InvalidDataException("An export name refers to an invalid function index.");
                                     }
 
                                     byte[]? functionEntry = reader.Read(
@@ -705,15 +771,18 @@ public static class PeBinaryParser
 
                                     if (functionEntry is null)
                                     {
-                                        continue;
+                                        throw new InvalidDataException("An export function entry is truncated.");
                                     }
 
                                     uint functionRva = BinaryPrimitives.ReadUInt32LittleEndian(functionEntry);
-                                    int ordinal = unchecked((int)(exportBase + functionIndex));
+                                    if (functionRva == 0) continue;
+                                    exports.ExportedNames.Add(exportedName);
+                                    int ordinal = checked((int)((ulong)exportBase + functionIndex));
 
                                     if (IsForwarderRva(functionRva))
                                     {
-                                        string? forwarder = ReadAsciiName(functionRva, MaxNameLength, requirePrintable: false);
+                                        string? forwarder = ReadAsciiName(functionRva, (int)Math.Min((ulong)MaxNameLength, exportDirEnd - functionRva), requirePrintable: true);
+                                        if (string.IsNullOrWhiteSpace(forwarder)) throw new InvalidDataException("An export forwarder is invalid.");
                                         if (!string.IsNullOrWhiteSpace(forwarder))
                                         {
                                             exports.ForwardedNames[exportedName] = forwarder;
@@ -795,6 +864,8 @@ public static class PeBinaryParser
     {
         private readonly Stream _stream;
         private readonly long _length;
+        private long _readBytes;
+        private int _readCalls;
 
         public PeReader(Stream stream, long length)
         {
@@ -809,6 +880,8 @@ public static class PeBinaryParser
                 return null;
             }
 
+            if (++_readCalls > 1000000 || (_readBytes += count) > 128L * 1024 * 1024)
+                throw new InvalidDataException("PE parsing work budget exceeded.");
             var buffer = new byte[count];
 
             try

@@ -1,4 +1,4 @@
-using System.Net.Http;
+﻿using System.Net.Http;
 using System.Reflection;
 using System.Text.Json;
 
@@ -8,6 +8,8 @@ namespace WhyCantIDelete.Services;
 public sealed class UpdateCheckResult
 {
     public bool Configured { get; init; }
+
+    public bool CheckSucceeded { get; init; }
 
     public bool UpdateAvailable { get; init; }
 
@@ -34,8 +36,7 @@ public sealed class UpdateService
 
     private static readonly HttpClient Client = CreateClient();
 
-    public static string CurrentVersion =>
-        AppInfo.AppVersion.Replace("-BETA", string.Empty, StringComparison.OrdinalIgnoreCase);
+    public static string CurrentVersion => AppInfo.AppVersion;
 
     public async Task<UpdateCheckResult> CheckAsync(CancellationToken cancellationToken = default)
     {
@@ -49,7 +50,7 @@ public sealed class UpdateService
                 UpdateAvailable = false,
                 CurrentVersion = current,
                 LatestVersion = current,
-                Summary = $"Up to date (v{current}) — GitHub repo endpoint ready"
+                Summary = "Update status unknown: the GitHub release endpoint is not configured."
             };
         }
 
@@ -91,20 +92,21 @@ public sealed class UpdateService
 
             string latest = tag.TrimStart('v', 'V');
 
-            bool newer =
-                Version.TryParse(latest, out Version? latestVersion) &&
-                Version.TryParse(current, out Version? currentVersion) &&
-                latestVersion > currentVersion;
+            int? comparison = CompareReleaseVersions(latest, current);
+            bool newer = comparison > 0;
 
             return new UpdateCheckResult
             {
                 Configured = true,
                 UpdateAvailable = newer,
+                CheckSucceeded = comparison is not null,
                 CurrentVersion = current,
                 LatestVersion = string.IsNullOrWhiteSpace(latest) ? current : latest,
                 ReleaseUrl = string.IsNullOrWhiteSpace(releaseUrl) ? null : releaseUrl,
                 Notes = string.IsNullOrWhiteSpace(notes) ? null : notes,
-                Summary = newer
+                Summary = comparison is null
+                    ? "Update status unknown: a release version could not be compared."
+                    : newer
                     ? $"Update available: v{latest} — current v{current}"
                     : $"Up to date (v{current})"
             };
@@ -123,6 +125,36 @@ public sealed class UpdateService
                 Summary = "Update check failed: " + ex.Message
             };
         }
+    }
+
+    internal static int? CompareReleaseVersions(string left, string right)
+    {
+        static (Version Core, string[] Pre)? Parse(string value)
+        {
+            value = value.Trim().TrimStart('v', 'V').Split('+')[0];
+            string[] halves = value.Split('-', 2);
+            if (!Version.TryParse(halves[0], out var core)) return null;
+            string[] pre = halves.Length == 1 ? Array.Empty<string>() : halves[1].Split('.');
+            if (pre.Any(part => part.Length == 0 || part.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-') ||
+                (part.All(char.IsAsciiDigit) && part.Length > 1 && part[0] == '0'))) return null;
+            return (new Version(core.Major, core.Minor, Math.Max(0, core.Build), Math.Max(0, core.Revision)), pre);
+        }
+        var a = Parse(left);
+        var b = Parse(right);
+        if (a is null || b is null) return null;
+        int coreResult = a.Value.Core.CompareTo(b.Value.Core);
+        if (coreResult != 0) return coreResult;
+        string[] ap = a.Value.Pre, bp = b.Value.Pre;
+        if (ap.Length == 0 || bp.Length == 0) return ap.Length == bp.Length ? 0 : ap.Length == 0 ? 1 : -1;
+        for (int i = 0; i < Math.Min(ap.Length, bp.Length); i++)
+        {
+            bool an = ap[i].All(char.IsAsciiDigit), bn = bp[i].All(char.IsAsciiDigit);
+            int result = an && bn
+                ? (ap[i].Length != bp[i].Length ? ap[i].Length.CompareTo(bp[i].Length) : string.CompareOrdinal(ap[i], bp[i]))
+                : an != bn ? (an ? -1 : 1) : string.CompareOrdinal(ap[i], bp[i]);
+            if (result != 0) return result;
+        }
+        return ap.Length.CompareTo(bp.Length);
     }
 
     private static HttpClient CreateClient()
