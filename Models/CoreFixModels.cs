@@ -1,0 +1,331 @@
+using System.Collections.ObjectModel;
+using System.Windows.Media;
+using WhyCantIDelete.Services.CoreFix;
+
+namespace WhyCantIDelete.Models.CoreFix;
+
+/// <summary>Classification produced by the dependency audit.</summary>
+public enum DependencyStatus
+{
+    OkLocal,
+    OkSystem,
+    ApiSetUcrt,
+    ApiSetOs,
+    Missing,
+    ArchitectureMismatch,
+    CorruptedImage
+}
+
+/// <summary>One executable candidate found inside a selected game/application folder.</summary>
+public sealed class ExecutableCandidate
+{
+    public string FullPath { get; init; } = string.Empty;
+
+    public string FileName => Path.GetFileName(FullPath);
+
+    public long SizeBytes { get; init; }
+
+    public string SizeText => FormatSize(SizeBytes);
+
+    public string DirectoryText => Path.GetDirectoryName(FullPath) ?? string.Empty;
+
+    public override string ToString() => FileName;
+
+    private static string FormatSize(long bytes)
+    {
+        if (bytes >= 1024L * 1024L * 1024L)
+        {
+            return (bytes / (1024d * 1024d * 1024d)).ToString("0.00") + " GB";
+        }
+
+        if (bytes >= 1024L * 1024L)
+        {
+            return (bytes / (1024d * 1024d)).ToString("0.0") + " MB";
+        }
+
+        if (bytes >= 1024L)
+        {
+            return (bytes / 1024d).ToString("0") + " KB";
+        }
+
+        return bytes + " B";
+    }
+}
+
+/// <summary>A downloadable/installable runtime package that fixes one or more missing DLLs.</summary>
+public sealed class RuntimePackage
+{
+    public string Id { get; init; } = string.Empty;
+
+    public string FamilyName { get; init; } = string.Empty;
+
+    public string Guidance { get; init; } = string.Empty;
+
+    public string? WingetIdX86 { get; init; }
+
+    public string? WingetIdX64 { get; init; }
+
+    public string? DownloadUrlX86 { get; init; }
+
+    public string? DownloadUrlX64 { get; init; }
+
+    public bool IsQuarantineAdvisory { get; init; }
+
+    public string DisplayName(PeArchitecture architecture)
+    {
+        string arch = architecture == PeArchitecture.X86 ? "x86" : "x64";
+        return FamilyName + " (" + arch + ")";
+    }
+
+    public string? WingetId(PeArchitecture architecture)
+        => architecture == PeArchitecture.X86 ? WingetIdX86 : WingetIdX64;
+
+    public string? DownloadUrl(PeArchitecture architecture)
+        => architecture == PeArchitecture.X86 ? DownloadUrlX86 : DownloadUrlX64;
+}
+
+/// <summary>One audited DLL dependency, including resolution evidence and remediation data.</summary>
+public sealed class DependencyFinding
+{
+    private static readonly Brush BlueBrush = Frozen("#38BDF8");
+    private static readonly Brush EmeraldBrush = Frozen("#10B981");
+    private static readonly Brush AmberBrush = Frozen("#F59E0B");
+    private static readonly Brush RoseBrush = Frozen("#EF4444");
+    private static readonly Brush PurpleBrush = Frozen("#8B5CF6");
+    private static readonly Brush MutedBrush = Frozen("#8B92A0");
+
+    public string DllName { get; init; } = string.Empty;
+
+    public DependencyStatus Status { get; set; }
+
+    public string? ResolvedPath { get; set; }
+
+    public PeArchitecture ExpectedArchitecture { get; set; }
+
+    public PeArchitecture FoundArchitecture { get; set; }
+
+    public RuntimePackage? Runtime { get; set; }
+
+    public string? Guidance { get; set; }
+
+    public bool IsLocalFile { get; set; }
+
+    public HashSet<string> RequiredBy { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool HasProblem => Status is
+        DependencyStatus.Missing or
+        DependencyStatus.ArchitectureMismatch or
+        DependencyStatus.CorruptedImage;
+
+    public bool CanQuarantine => IsLocalFile &&
+        Status is DependencyStatus.ArchitectureMismatch or DependencyStatus.CorruptedImage;
+
+    public bool CanWinget => Runtime is { IsQuarantineAdvisory: false } &&
+        !string.IsNullOrWhiteSpace(Runtime.WingetId(ExpectedArchitecture)) &&
+        Status == DependencyStatus.Missing;
+
+    public bool CanDownload => Runtime is { IsQuarantineAdvisory: false } &&
+        !string.IsNullOrWhiteSpace(Runtime.DownloadUrl(ExpectedArchitecture));
+
+    public bool HasRuntime => Runtime is not null;
+
+    public string StatusText => Status switch
+    {
+        DependencyStatus.Missing => "MISSING",
+        DependencyStatus.ArchitectureMismatch => "ARCH MISMATCH",
+        DependencyStatus.CorruptedImage => "CORRUPT IMAGE",
+        DependencyStatus.ApiSetUcrt => "UCRT",
+        DependencyStatus.ApiSetOs => "WINDOWS API SET",
+        DependencyStatus.OkLocal => "LOCAL",
+        _ => "SYSTEM"
+    };
+
+    public string StatusTitle => Status switch
+    {
+        DependencyStatus.Missing => "Required DLL is missing",
+        DependencyStatus.ArchitectureMismatch => "Architecture mismatch · causes 0xc000007b",
+        DependencyStatus.CorruptedImage => "Corrupt or zero-byte image · causes 0xc000007b / 0xc000012f",
+        DependencyStatus.ApiSetUcrt => "Resolved by the Universal C Runtime",
+        DependencyStatus.ApiSetOs => "Built-in Windows API set",
+        DependencyStatus.OkLocal => "Resolved from the application folder",
+        _ => "Resolved by Windows"
+    };
+
+    public Brush StatusBrush => Status switch
+    {
+        DependencyStatus.Missing => AmberBrush,
+        DependencyStatus.ArchitectureMismatch => RoseBrush,
+        DependencyStatus.CorruptedImage => RoseBrush,
+        DependencyStatus.ApiSetUcrt => BlueBrush,
+        DependencyStatus.ApiSetOs => MutedBrush,
+        DependencyStatus.OkLocal => PurpleBrush,
+        _ => EmeraldBrush
+    };
+
+    public string DetailText
+    {
+        get
+        {
+            if (Status == DependencyStatus.ArchitectureMismatch)
+            {
+                return "Expected: " + ArchitectureText(ExpectedArchitecture) +
+                       " | Found: " + ArchitectureText(FoundArchitecture) +
+                       " at " + (ResolvedPath ?? "unknown path");
+            }
+
+            if (Status == DependencyStatus.CorruptedImage)
+            {
+                return "Invalid or empty PE image at " + (ResolvedPath ?? "unknown path") +
+                       ". Quarantine it, then reinstall the component that owns it.";
+            }
+
+            if (Status == DependencyStatus.Missing)
+            {
+                return Runtime?.IsQuarantineAdvisory == true
+                    ? "Game-bundled library, usually removed by antivirus. Restore it from Windows Security Protection History or verify the game files."
+                    : "Not found in the application folder, " +
+                      (ExpectedArchitecture == PeArchitecture.X86 ? "SysWOW64" : "System32") +
+                      ", the Windows folder or PATH.";
+            }
+
+            if (!string.IsNullOrWhiteSpace(ResolvedPath))
+            {
+                return ResolvedPath!;
+            }
+
+            return "Resolved by the Windows loader.";
+        }
+    }
+
+    public string RemediationText => Runtime?.DisplayName(ExpectedArchitecture)
+        ?? (Status == DependencyStatus.Missing
+            ? "Unknown dependency — verify the game files or reinstall the application"
+            : string.Empty);
+
+    public string RequiredByText => RequiredBy.Count == 0
+        ? string.Empty
+        : "Required by: " + string.Join(", ", RequiredBy.OrderBy(name => name, StringComparer.OrdinalIgnoreCase));
+
+    private static string ArchitectureText(PeArchitecture architecture) => architecture switch
+    {
+        PeArchitecture.X86 => "x86",
+        PeArchitecture.X64 => "x64",
+        PeArchitecture.Arm64 => "ARM64",
+        _ => "unknown"
+    };
+
+    private static Brush Frozen(string hex)
+    {
+        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        brush.Freeze();
+        return brush;
+    }
+}
+
+/// <summary>Installed runtime / redistributable inventory row.</summary>
+public sealed class InstalledRuntime
+{
+    private static readonly Brush EmeraldBrush = Frozen("#10B981");
+    private static readonly Brush AmberBrush = Frozen("#F59E0B");
+    private static readonly Brush MutedBrush = Frozen("#5A606E");
+
+    public string Name { get; init; } = string.Empty;
+
+    public string ArchitectureText { get; init; } = string.Empty;
+
+    public bool Installed { get; init; }
+
+    public string Detail { get; init; } = string.Empty;
+
+    public bool IsPrimary { get; init; } = true;
+
+    public string StatusText => Installed ? "INSTALLED" : (IsPrimary ? "MISSING" : "NOT FOUND");
+
+    public Brush StatusBrush => Installed ? EmeraldBrush : (IsPrimary ? AmberBrush : MutedBrush);
+
+    public string RowText => Name + "  ·  " + ArchitectureText;
+
+    private static Brush Frozen(string hex)
+    {
+        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        brush.Freeze();
+        return brush;
+    }
+}
+
+/// <summary>Complete output of one CoreFixLib audit.</summary>
+public sealed class DependencyAuditResult
+{
+    public bool Success { get; set; }
+
+    public string? Error { get; set; }
+
+    public string InputPath { get; set; } = string.Empty;
+
+    public bool InputIsDirectory { get; set; }
+
+    public string TargetExecutable { get; set; } = string.Empty;
+
+    public PeImageInfo? TargetImage { get; set; }
+
+    public List<ExecutableCandidate> ExecutableCandidates { get; } = new();
+
+    public List<DependencyFinding> Findings { get; } = new();
+
+    public List<InstalledRuntime> InstalledRuntimes { get; } = new();
+
+    public int ImportCount { get; set; }
+
+    public int LocalDependencyCount { get; set; }
+
+    public int ApiSetCount { get; set; }
+
+    public TimeSpan Duration { get; set; }
+
+    public int MissingCount => Findings.Count(f => f.Status == DependencyStatus.Missing);
+
+    public int MismatchCount => Findings.Count(f => f.Status == DependencyStatus.ArchitectureMismatch);
+
+    public int CorruptCount => Findings.Count(f => f.Status == DependencyStatus.CorruptedImage);
+
+    public int ProblemCount => Findings.Count(f => f.HasProblem);
+
+    public IEnumerable<DependencyFinding> ProblemFindings => Findings
+        .Where(f => f.HasProblem)
+        .OrderBy(f => f.Status == DependencyStatus.Missing ? 2 : 0)
+        .ThenBy(f => f.DllName, StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>Result of the Launch &amp; Monitor crash trap.</summary>
+public sealed class LaunchMonitorResult
+{
+    public bool Started { get; set; }
+
+    public string? Error { get; set; }
+
+    public string ExecutablePath { get; set; } = string.Empty;
+
+    public int? ExitCode { get; set; }
+
+    public uint? NtStatusCode { get; set; }
+
+    public bool StillRunning { get; set; }
+
+    public TimeSpan Duration { get; set; }
+
+    public string Headline { get; set; } = string.Empty;
+
+    public string Diagnosis { get; set; } = string.Empty;
+
+    public string Suggestion { get; set; } = string.Empty;
+
+    public string Severity { get; set; } = "Info";
+
+    public List<string> LoadedModules { get; } = new();
+
+    public string ExitCodeText => NtStatusCode is null
+        ? "—"
+        : "0x" + NtStatusCode.Value.ToString("X8");
+
+    public string DurationText => Duration.TotalSeconds.ToString("0.0") + " s";
+}

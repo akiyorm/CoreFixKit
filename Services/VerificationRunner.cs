@@ -6,7 +6,7 @@ using WhyCantIDelete.Models;
 namespace WhyCantIDelete.Services;
 
 /// <summary>
-/// Headless diagnostic mode: `WhyCantIDelete.exe --verify-json &lt;targetPath&gt;`.
+/// Headless diagnostic mode: `CoreFixKit.exe --verify-json &lt;targetPath&gt;`.
 /// Runs the complete Phase 2 detection pipeline and emits deterministic JSON so live
 /// verification never depends on screen scraping.
 /// </summary>
@@ -26,7 +26,7 @@ public static class VerificationRunner
             WriteJson(new
             {
                 success = false,
-                error = "Usage: WhyCantIDelete.exe --verify-json <targetPath>"
+                error = "Usage: CoreFixKit.exe --verify-json <targetPath>"
             });
 
             return 1;

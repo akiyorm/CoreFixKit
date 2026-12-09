@@ -7,7 +7,7 @@ namespace WhyCantIDelete.Services;
 
 /// <summary>
 /// Per-user application preferences persisted to
-/// <c>%LOCALAPPDATA%\WhyCantIDelete\settings.json</c>.
+/// <c>%LOCALAPPDATA%\CoreFixKit\settings.json</c>.
 /// The settings are intentionally small: only behaviour that changes a real Windows action lives here.
 /// </summary>
 public sealed class AppSettings : INotifyPropertyChanged
@@ -22,9 +22,7 @@ public sealed class AppSettings : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public static string SettingsDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "WhyCantIDelete");
+    public static string SettingsDirectory => AppInfo.DataDirectory;
 
     public static string SettingsFilePath => Path.Combine(SettingsDirectory, "settings.json");
 
@@ -68,13 +66,17 @@ public sealed class AppSettings : INotifyPropertyChanged
 
         try
         {
-            if (!File.Exists(SettingsFilePath))
+            string source = File.Exists(SettingsFilePath)
+                ? SettingsFilePath
+                : AppInfo.LegacySettingsFilePath;
+
+            if (!File.Exists(source))
             {
                 return settings;
             }
 
             SettingsData? data = JsonSerializer.Deserialize<SettingsData>(
-                File.ReadAllText(SettingsFilePath),
+                File.ReadAllText(source),
                 SerializerOptions);
 
             if (data is not null)

@@ -1,7 +1,7 @@
 <Window x:Class="WhyCantIDelete.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="WhyCan'tIDelete"
+        Title="CoreFixKit"
         Width="390"
         Height="660"
         MinWidth="360"
@@ -69,7 +69,7 @@
             <Border.Effect>
                 <DropShadowEffect BlurRadius="24"
                                   ShadowDepth="0"
-                                  Opacity="0.55"
+                                 Opacity="0.55"
                                   Color="#000000" />
             </Border.Effect>
 
@@ -77,6 +77,8 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="44" />
                     <RowDefinition Height="*" />
+                    <RowDefinition Height="54" />
+                    <RowDefinition Height="20" />
                 </Grid.RowDefinitions>
 
                 <!-- ============================================================
@@ -225,7 +227,8 @@
                                          Height="176"
                                          Stroke="{StaticResource AccentBlueBrush}"
                                          StrokeThickness="1.2"
-                                         Opacity="0.55"
+                                          Opacity="0.55"
+                                          CacheMode="BitmapCache"
                                          RenderTransformOrigin="0.5,0.5">
                                     <Ellipse.RenderTransform>
                                         <ScaleTransform x:Name="OrbRingOuterScale" ScaleX="1" ScaleY="1" />
@@ -237,7 +240,8 @@
                                          Height="140"
                                          Stroke="{StaticResource AccentBlueBrush}"
                                          StrokeThickness="1"
-                                         Opacity="0.4"
+                                          Opacity="0.4"
+                                          CacheMode="BitmapCache"
                                          RenderTransformOrigin="0.5,0.5">
                                     <Ellipse.RenderTransform>
                                         <ScaleTransform x:Name="OrbRingInnerScale" ScaleX="1" ScaleY="1" />
@@ -925,34 +929,8 @@
                                       HorizontalScrollBarVisibility="Disabled"
                                       Padding="16,4,10,18">
                             <StackPanel>
-                                <TextBlock Text="WINDOWS INTEGRATION"
-                                           Style="{StaticResource GroupHeading}"
-                                           Margin="4,0,4,7" />
-
                                 <Border Style="{StaticResource Card}" Padding="0">
                                     <StackPanel>
-                                        <Grid Margin="14,12">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel>
-                                                <TextBlock Text="Explorer Context Menu" Style="{StaticResource SettingsTitle}" />
-                                                <TextBlock Text="Adds “Check Locks with WhyCantIDelete” to file and folder right-click menus."
-                                                           Style="{StaticResource SettingsSubtitle}" />
-                                            </StackPanel>
-                                            <CheckBox x:Name="ContextMenuToggle"
-                                                      Grid.Column="1"
-                                                      Style="{StaticResource ToggleSwitch}"
-                                                      Margin="10,0,0,0"
-                                                      VerticalAlignment="Center"
-                                                      IsChecked="{Binding ContextMenuEnabled, Mode=OneWay}"
-                                                      Checked="ContextMenuToggle_Changed"
-                                                      Unchecked="ContextMenuToggle_Changed" />
-                                        </Grid>
-
-                                        <Border Style="{StaticResource Hairline}" />
-
                                         <Grid Margin="14,12">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
@@ -967,7 +945,7 @@
                                                            FontFamily="Cascadia Mono, Consolas"
                                                            Foreground="{StaticResource AccentEmeraldBrush}" />
                                             </StackPanel>
-                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,0,0">
+                                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,0,0">
                                                 <Button Content="Elevate"
                                                         Style="{StaticResource WarningButton}"
                                                         Height="30"
@@ -1113,7 +1091,7 @@
                                     </StackPanel>
                                 </Border>
 
-                                <TextBlock Text="WhyCan'tIDelete v0.0.2 · SeDebugPrivilege engine · Restart Manager + NT handles"
+                                <TextBlock Text="WhyCan'tIDelete v0.0.3 · SeDebugPrivilege engine · Restart Manager + NT handles"
                                            Margin="4,18,4,0"
                                            FontSize="9"
                                            TextWrapping="Wrap"
@@ -1121,6 +1099,106 @@
                             </StackPanel>
                         </ScrollViewer>
                     </Grid>
+
+                    <!-- PAGE 5: COREFIXLIB -->
+                    <Grid x:Name="PageCoreFix" Visibility="Collapsed">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="16,4,10,16">
+                            <StackPanel>
+                                <Border Style="{StaticResource Card}" Padding="14">
+                                    <StackPanel>
+                                        <TextBlock Text="CORE DLL &amp; RUNTIME DOCTOR" Style="{StaticResource GroupHeading}" Margin="0,0,0,8" />
+                                        <TextBlock Text="Drop an .exe or application folder" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                                        <TextBlock Text="Native PE headers, imports, architecture and runtime inventory — no filename guessing."
+                                                   Margin="0,4,0,12" FontSize="10.5" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" />
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="Select .exe" Style="{StaticResource PrimaryPill}" Height="40" Click="CoreBrowseFile_Click" />
+                                            <Button Grid.Column="2" Content="Select Folder" Style="{StaticResource SecondaryPill}" Height="40" Click="CoreBrowseFolder_Click" />
+                                        </Grid>
+                                        <ComboBox x:Name="CoreExecutableSelector" Margin="0,10,0,0" Height="32" DisplayMemberPath="FileName"
+                                                  ItemsSource="{Binding CoreExecutableCandidates}" SelectionChanged="CoreExecutableSelector_Changed" Visibility="Collapsed" />
+                                        <TextBlock x:Name="CoreTargetPath" Margin="0,10,0,0" FontFamily="Cascadia Mono, Consolas" FontSize="9" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" />
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Style="{StaticResource Card}" Margin="0,10,0,0">
+                                    <StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="ARCHITECTURE &amp; DEPENDENCIES" Style="{StaticResource GroupHeading}" Margin="0,0,0,5" />
+                                                <TextBlock x:Name="CoreArchText" Text="Select a target to begin" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Content="Launch &amp; Monitor" Style="{StaticResource GhostButton}" Height="34" Padding="10,0" Click="CoreLaunch_Click" />
+                                        </Grid>
+                                        <TextBlock x:Name="CoreStatusText" Margin="0,6,0,10" TextWrapping="Wrap" FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}" />
+                                        <ItemsControl x:Name="CoreFindings">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Background="#101318" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="10" Padding="9" Margin="0,0,0,6">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                            <StackPanel>
+                                                                <TextBlock Text="{Binding DllName}" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" Foreground="{StaticResource TextPrimaryBrush}" />
+                                                                <TextBlock Text="{Binding DetailText}" Margin="0,3,0,0" TextWrapping="Wrap" FontSize="9" Foreground="{StaticResource TextSecondaryBrush}" />
+                                                                <TextBlock Text="{Binding RemediationText}" Margin="0,3,0,0" TextWrapping="Wrap" FontSize="9" Foreground="{StaticResource AmberTextBrush}" Visibility="{Binding HasRuntime, Converter={StaticResource BoolToVis}}" />
+                                                            </StackPanel>
+                                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                                                                <Border Background="Transparent" BorderBrush="{Binding StatusBrush}" BorderThickness="1" CornerRadius="6" Padding="5,3">
+                                                                    <TextBlock Text="{Binding StatusText}" FontSize="8" FontWeight="Bold" Foreground="{Binding StatusBrush}" />
+                                                                </Border>
+                                                                <Button Content="Quarantine" Style="{StaticResource LinkButton}" Margin="5,0,0,0" Tag="{Binding}" Click="CoreQuarantine_Click" Visibility="{Binding CanQuarantine, Converter={StaticResource BoolToVis}}" />
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+
+                                <TextBlock Text="INSTALLED RUNTIMES" Style="{StaticResource GroupHeading}" Margin="4,14,4,7" />
+                                <Border Style="{StaticResource Card}" Padding="10">
+                                    <ItemsControl x:Name="CoreRuntimeList">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="3,4">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                    <StackPanel><TextBlock Text="{Binding RowText}" FontSize="10.5" Foreground="{StaticResource TextPrimaryBrush}" /><TextBlock Text="{Binding Detail}" FontSize="9" Foreground="{StaticResource TextMutedBrush}" /></StackPanel>
+                                                    <TextBlock Grid.Column="1" Text="{Binding StatusText}" FontSize="8" FontWeight="Bold" Foreground="{Binding StatusBrush}" VerticalAlignment="Top" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Border>
+                                <Border x:Name="CoreLaunchCard" Style="{StaticResource Card}" Margin="0,10,0,0" Visibility="Collapsed">
+                                    <StackPanel><TextBlock x:Name="CoreLaunchHeadline" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" /><TextBlock x:Name="CoreLaunchDetail" Margin="0,4,0,0" TextWrapping="Wrap" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" /></StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
+
+                    <!-- PAGE 6: UPDATES & ABOUT -->
+                    <Grid x:Name="PageUpdates" Visibility="Collapsed">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16,4,10,16">
+                            <StackPanel>
+                                <Border Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <TextBlock Text="COREFIXKIT" Style="{StaticResource GroupHeading}" Margin="0,0,0,8" />
+                                        <TextBlock Text="Windows diagnostics &amp; repair suite" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                                        <TextBlock Text="CoreFixLib dependency doctor + DeleteFix lock inspector" Margin="0,5,0,0" FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}" />
+                                        <Border Margin="0,12,0,0" Padding="8,5" HorizontalAlignment="Left" CornerRadius="7" Background="#101318" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"><TextBlock Text="{Binding CurrentVersionText}" FontFamily="Cascadia Mono, Consolas" FontSize="9" Foreground="{StaticResource TextSecondaryBrush}" /></Border>
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock Text="WHAT'S NEW" Style="{StaticResource GroupHeading}" Margin="4,16,4,7" />
+                                <Border Style="{StaticResource Card}"><TextBlock Text="CoreFixLib native PE parser · x86/x64 mismatch detection · runtime inventory · Launch &amp; Monitor · 3-tab navigation dock" TextWrapping="Wrap" FontSize="10.5" LineHeight="16" Foreground="{StaticResource TextSecondaryBrush}" /></Border>
+                                <Border Style="{StaticResource Card}" Margin="0,10,0,0"><StackPanel><Button Content="Check for Updates" Style="{StaticResource GhostButton}" Height="38" Click="CheckUpdates_Click" /><TextBlock Text="{Binding UpdateStatusText}" Margin="2,8,2,0" TextWrapping="Wrap" FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}" /><Button Content="Open release page" Style="{StaticResource LinkButton}" HorizontalAlignment="Left" Visibility="{Binding HasReleaseLink, Converter={StaticResource BoolToVis}}" Click="OpenRelease_Click" /></StackPanel></Border>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
+
+                    <!-- primary bottom dock -->
+                    <Grid Grid.Row="0" Visibility="Collapsed" />
 
                     <!-- Drag and drop overlay -->
                     <Border x:Name="DropOverlay"
@@ -1154,6 +1232,16 @@
                         </StackPanel>
                     </Border>
                 </Grid>
+
+                <Border Grid.Row="2" Background="#0A0C0F" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="8,5">
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <Button x:Name="DeleteFixTabButton" Grid.Column="0" Content="DeleteFix" Style="{StaticResource GhostButton}" Height="42" Click="DeleteFixTab_Click" />
+                        <Button x:Name="CoreFixTabButton" Grid.Column="1" Content="CoreFixLib" Style="{StaticResource PrimaryButton}" Height="42" Click="CoreFixTab_Click" />
+                        <Button x:Name="UpdatesTabButton" Grid.Column="2" Content="Updates &amp; About" Style="{StaticResource GhostButton}" Height="42" Click="UpdatesTab_Click" />
+                    </Grid>
+                </Border>
+                <TextBlock Grid.Row="3" Text="CoreFixKit" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource TextMutedBrush}" />
 
                 <!-- Toast -->
                 <Border x:Name="ToastHost"

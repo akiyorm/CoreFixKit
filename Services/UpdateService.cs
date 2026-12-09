@@ -30,7 +30,7 @@ public sealed class UpdateCheckResult
 public sealed class UpdateService
 {
     private const string GitHubReleasesApiUrl =
-        "https://api.github.com/repos/OWNER/WhyCantIDelete/releases/latest";
+        "https://api.github.com/repos/OWNER/CoreFixKit/releases/latest";
 
     private static readonly HttpClient Client = CreateClient();
 
@@ -39,7 +39,7 @@ public sealed class UpdateService
         get
         {
             Version? version = Assembly.GetExecutingAssembly().GetName().Version;
-            return version is null ? "0.0.2" : version.ToString(3);
+            return version is null ? "0.0.3" : version.ToString(3);
         }
     }
 
@@ -138,7 +138,7 @@ public sealed class UpdateService
             Timeout = TimeSpan.FromSeconds(15)
         };
 
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("WhyCantIDelete");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(AppInfo.ProductName);
         client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
 
         return client;

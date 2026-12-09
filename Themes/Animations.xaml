@@ -10,7 +10,7 @@
     <CubicEase x:Key="EaseInOutCubic" EasingMode="EaseInOut" />
     <SineEase x:Key="EaseInOutSine" EasingMode="EaseInOut" />
 
-    <Storyboard x:Key="OrbCalmPulse">
+    <Storyboard x:Key="OrbCalmPulse" Timeline.DesiredFrameRate="60">
         <DoubleAnimation Storyboard.TargetName="OrbRingOuter"
                          Storyboard.TargetProperty="Opacity"
                          From="0.55"
@@ -87,7 +87,7 @@
         </DoubleAnimation>
     </Storyboard>
 
-    <Storyboard x:Key="OrbScanPulse">
+    <Storyboard x:Key="OrbScanPulse" Timeline.DesiredFrameRate="60">
         <DoubleAnimation Storyboard.TargetName="OrbRingOuter"
                          Storyboard.TargetProperty="Opacity"
                          From="0.85"
@@ -140,7 +140,7 @@
                          RepeatBehavior="Forever" />
     </Storyboard>
 
-    <Storyboard x:Key="OrbSweep">
+    <Storyboard x:Key="OrbSweep" Timeline.DesiredFrameRate="60">
         <DoubleAnimation Storyboard.TargetName="OrbSweepRotate"
                          Storyboard.TargetProperty="Angle"
                          From="0"
@@ -149,7 +149,7 @@
                          RepeatBehavior="Forever" />
     </Storyboard>
 
-    <Storyboard x:Key="OrbCoreBreathe">
+    <Storyboard x:Key="OrbCoreBreathe" Timeline.DesiredFrameRate="60">
         <DoubleAnimation Storyboard.TargetName="OrbHaloScale"
                          Storyboard.TargetProperty="ScaleX"
                          From="0.96"

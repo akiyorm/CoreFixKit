@@ -1,6 +1,8 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
+using WhyCantIDelete.Services;
+using WhyCantIDelete.Services.CoreFix;
 
 namespace WhyCantIDelete;
 
@@ -16,6 +18,15 @@ public partial class App : Application
         {
             string target = e.Args.Length > 1 ? e.Args[1] : string.Empty;
             int exitCode = Services.VerificationRunner.Run(target);
+            Shutdown(exitCode);
+            return;
+        }
+
+        if (e.Args.Length > 0 &&
+            string.Equals(e.Args[0], "--diagnose-pe", StringComparison.OrdinalIgnoreCase))
+        {
+            string target = e.Args.Length > 1 ? e.Args[1] : string.Empty;
+            int exitCode = DiagnosticRunner.Run(target);
             Shutdown(exitCode);
             return;
         }
@@ -73,10 +84,10 @@ public partial class App : Application
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         LogCrash("UI", e.Exception);
-        MessageBox.Show(
+            MessageBox.Show(
             "An unexpected error occurred:\n\n" + e.Exception.Message +
-            "\n\nA diagnostic log was written to %LOCALAPPDATA%\\WhyCantIDelete\\logs.",
-            "WhyCan'tIDelete — Unexpected error",
+            "\n\nA diagnostic log was written to %LOCALAPPDATA%\\CoreFixKit\\logs.",
+            "CoreFixKit — Unexpected error",
             MessageBoxButton.OK,
             MessageBoxImage.Error);
 
@@ -103,7 +114,7 @@ public partial class App : Application
         {
             string directory = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "WhyCantIDelete",
+                AppInfo.ProductName,
                 "logs");
 
             Directory.CreateDirectory(directory);

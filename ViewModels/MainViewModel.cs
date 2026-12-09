@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
 using WhyCantIDelete.Models;
+using WhyCantIDelete.Models.CoreFix;
 using WhyCantIDelete.Services;
 
 namespace WhyCantIDelete.ViewModels;
@@ -13,7 +14,9 @@ public enum AppPage
     Home = 0,
     Results = 1,
     Inspector = 2,
-    Settings = 3
+    Settings = 3,
+    CoreFixLib = 4,
+    Updates = 5
 }
 
 /// <summary>Visual state of the Page 1 orb.</summary>
@@ -55,7 +58,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _isAdmin;
     private string _privilegeText = "Standard User";
     private string _privilegeDetailText = "Restart to inspect protected processes and services.";
-    private bool _contextMenuEnabled;
 
     private string _updateStatusText = "Not checked yet.";
     private string? _releaseUrl;
@@ -70,6 +72,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public AppSettings Settings => _settings;
 
     public ObservableCollection<LockedProcessInfo> Locks { get; } = new();
+
+    public ObservableCollection<ExecutableCandidate> CoreExecutableCandidates { get; } = new();
 
     // ------------------------------------------------------------------ navigation
 
@@ -107,7 +111,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
         AppPage.Results => "Lock Results",
         AppPage.Inspector => "Inspector",
         AppPage.Settings => "Settings",
-        _ => "WhyCan'tIDelete"
+        AppPage.CoreFixLib => "CoreFixLib",
+        AppPage.Updates => "Updates",
+        _ => "DeleteFix"
     };
 
     // ------------------------------------------------------------------ orb
@@ -321,12 +327,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
     }
 
     // ------------------------------------------------------------------ settings proxies
-
-    public bool ContextMenuEnabled
-    {
-        get => _contextMenuEnabled;
-        set => SetProperty(ref _contextMenuEnabled, value);
-    }
 
     public bool SendToRecycleBin
     {

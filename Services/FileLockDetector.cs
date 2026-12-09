@@ -662,10 +662,10 @@ public sealed class FileLockDetector
         string? probePath = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(probePath) || !File.Exists(probePath))
         {
-            string candidate = Path.Combine(AppContext.BaseDirectory, "WhyCantIDelete.dll");
+            string candidate = Path.Combine(AppContext.BaseDirectory, "CoreFixKit.dll");
             probePath = File.Exists(candidate)
                 ? candidate
-                : Path.Combine(AppContext.BaseDirectory, "WhyCantIDelete.exe");
+                : Path.Combine(AppContext.BaseDirectory, "CoreFixKit.exe");
         }
 
         int currentProcessId = Environment.ProcessId;

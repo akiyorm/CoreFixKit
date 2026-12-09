@@ -9,7 +9,9 @@ using System.Windows.Media.Animation;
 using WhyCantIDelete.Dialogs;
 using WhyCantIDelete.Interop;
 using WhyCantIDelete.Models;
+using WhyCantIDelete.Models.CoreFix;
 using WhyCantIDelete.Services;
+using WhyCantIDelete.Services.CoreFix;
 using WhyCantIDelete.ViewModels;
 
 namespace WhyCantIDelete;
@@ -27,6 +29,8 @@ public partial class MainWindow : Window
     private readonly FileLockDetector _detector = new();
     private readonly HandleCloser _handleCloser = new();
     private readonly UpdateService _updateService = new();
+    private readonly DependencyAuditService _coreAudit = new();
+    private readonly CrashMonitorService _crashMonitor = new();
     private readonly AppSettings _settings;
     private readonly MainViewModel _viewModel;
     private readonly Dictionary<AppPage, FrameworkElement> _pages = new();
@@ -39,8 +43,8 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _scanCts;
     private bool _initialized;
     private bool _navigating;
-    private bool _suppressContextToggle;
     private int _toastVersion;
+    private DependencyAuditResult? _coreResult;
 
     public MainWindow()
     {
@@ -54,15 +58,19 @@ public partial class MainWindow : Window
         _pages[AppPage.Results] = PageResults;
         _pages[AppPage.Inspector] = PageInspector;
         _pages[AppPage.Settings] = PageSettings;
+        _pages[AppPage.CoreFixLib] = PageCoreFix;
+        _pages[AppPage.Updates] = PageUpdates;
+
+        PageHome.Visibility = Visibility.Collapsed;
+        PageCoreFix.Visibility = Visibility.Visible;
+        _viewModel.CurrentPage = AppPage.CoreFixLib;
 
         _orbCalmPulse = (Storyboard)FindResource("OrbCalmPulse");
         _orbScanPulse = (Storyboard)FindResource("OrbScanPulse");
         _orbSweep = (Storyboard)FindResource("OrbSweep");
         _orbBreathe = (Storyboard)FindResource("OrbCoreBreathe");
 
-        _suppressContextToggle = true;
-        _viewModel.ContextMenuEnabled = SafeIsContextMenuRegistered();
-        _suppressContextToggle = false;
+        UpdatePrimaryDock();
     }
 
     // ------------------------------------------------------------------ window lifecycle
@@ -100,7 +108,6 @@ public partial class MainWindow : Window
         _initialized = true;
 
         UpdatePrivilegeUi();
-        UpdateContextMenuUi();
         UpdateChrome();
 
         ApplyOrbState(
@@ -277,7 +284,7 @@ public partial class MainWindow : Window
 
     private void UpdateChrome()
     {
-        bool showBack = _viewModel.IsSubPage;
+        bool showBack = _viewModel.IsResultsPage || _viewModel.IsInspectorPage || _viewModel.IsSettingsPage;
 
         if (showBack && BackButton.Visibility != Visibility.Visible)
         {
@@ -297,6 +304,7 @@ public partial class MainWindow : Window
         }
 
         GearButton.Visibility = _viewModel.IsSettingsPage ? Visibility.Collapsed : Visibility.Visible;
+        UpdatePrimaryDock();
     }
 
     private async void BackButton_Click(object sender, RoutedEventArgs e) => await GoBackAsync();
@@ -391,7 +399,14 @@ public partial class MainWindow : Window
             ShowToast("Multiple items were dropped; inspecting the first one.", StatusKind.Warning);
         }
 
-        await ScanPathAsync(dropped[0]);
+        if (_viewModel.CurrentPage == AppPage.CoreFixLib)
+        {
+            await AuditCoreAsync(dropped[0]);
+        }
+        else
+        {
+            await ScanPathAsync(dropped[0]);
+        }
     }
 
     private void UpdateDragState(DragEventArgs e)
@@ -1205,56 +1220,6 @@ public partial class MainWindow : Window
         PrivilegeDot.Fill = (Brush)FindResource(admin ? "AccentEmeraldBrush" : "AccentAmberBrush");
     }
 
-    private void UpdateContextMenuUi()
-    {
-        bool registered = SafeIsContextMenuRegistered();
-        _viewModel.ContextMenuEnabled = registered;
-
-        if (ContextMenuToggle.IsChecked != registered)
-        {
-            _suppressContextToggle = true;
-            ContextMenuToggle.IsChecked = registered;
-            _suppressContextToggle = false;
-        }
-    }
-
-    private static bool SafeIsContextMenuRegistered()
-    {
-        try
-        {
-            return ShellIntegration.IsContextMenuRegistered();
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private void ContextMenuToggle_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_suppressContextToggle)
-        {
-            return;
-        }
-
-        bool wanted = ContextMenuToggle.IsChecked == true;
-        OperationOutcome outcome = wanted
-            ? ShellIntegration.RegisterContextMenu()
-            : ShellIntegration.UnregisterContextMenu();
-
-        bool actual = SafeIsContextMenuRegistered();
-        _viewModel.ContextMenuEnabled = actual;
-
-        if (actual != wanted)
-        {
-            _suppressContextToggle = true;
-            ContextMenuToggle.IsChecked = actual;
-            _suppressContextToggle = false;
-        }
-
-        ShowToast(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
-    }
-
     private void AdminPill_Click(object sender, RoutedEventArgs e)
     {
         if (_viewModel.IsAdmin)
@@ -1279,7 +1244,7 @@ public partial class MainWindow : Window
         {
             var startInfo = new ProcessStartInfo
             {
-                FileName = ShellIntegration.ExecutablePath,
+                FileName = AppInfo.ExecutablePath,
                 UseShellExecute = true,
                 Verb = "runas"
             };
@@ -1350,6 +1315,165 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             ShowToast("Could not open the release page: " + ex.Message, StatusKind.Error);
+        }
+    }
+
+    // ------------------------------------------------------------------ CoreFixLib / primary navigation
+
+    private async void DeleteFixTab_Click(object sender, RoutedEventArgs e)
+        => await NavigateAsync(AppPage.Home);
+
+    private async void CoreFixTab_Click(object sender, RoutedEventArgs e)
+        => await NavigateAsync(AppPage.CoreFixLib);
+
+    private async void UpdatesTab_Click(object sender, RoutedEventArgs e)
+        => await NavigateAsync(AppPage.Updates);
+
+    private void UpdatePrimaryDock()
+    {
+        bool delete = _viewModel.CurrentPage is AppPage.Home or AppPage.Results or AppPage.Inspector;
+        bool core = _viewModel.CurrentPage == AppPage.CoreFixLib;
+
+        DeleteFixTabButton.Style = (Style)FindResource(delete ? "PrimaryButton" : "GhostButton");
+        CoreFixTabButton.Style = (Style)FindResource(core ? "PrimaryButton" : "GhostButton");
+        UpdatesTabButton.Style = (Style)FindResource(_viewModel.CurrentPage == AppPage.Updates ? "PrimaryButton" : "GhostButton");
+    }
+
+    private async void CoreBrowseFile_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Select an executable to diagnose",
+            Filter = "Windows executable (*.exe)|*.exe|All files (*.*)|*.*",
+            CheckFileExists = true
+        };
+
+        if (dialog.ShowDialog(this) == true)
+        {
+            await AuditCoreAsync(dialog.FileName);
+        }
+    }
+
+    private async void CoreBrowseFolder_Click(object sender, RoutedEventArgs e)
+    {
+        using var dialog = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = "Select a game or application folder",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = false
+        };
+
+        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+        {
+            await AuditCoreAsync(dialog.SelectedPath);
+        }
+    }
+
+    private async void CoreExecutableSelector_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (CoreExecutableSelector.SelectedItem is ExecutableCandidate candidate &&
+            _coreResult is not null &&
+            !string.Equals(candidate.FullPath, _coreResult.TargetExecutable, StringComparison.OrdinalIgnoreCase))
+        {
+            await AuditCoreAsync(_coreResult.InputPath, candidate.FullPath);
+        }
+    }
+
+    private async Task AuditCoreAsync(string path, string? explicitExe = null)
+    {
+        if (!PathExists(path))
+        {
+            ShowToast("The selected path does not exist.", StatusKind.Error);
+            return;
+        }
+
+        CoreStatusText.Text = "Parsing PE headers and walking imports...";
+        CoreArchText.Text = "Scanning...";
+        CoreTargetPath.Text = path;
+        CoreFindings.ItemsSource = null;
+        CoreRuntimeList.ItemsSource = null;
+
+        try
+        {
+            DependencyAuditResult result = await Task.Run(() => _coreAudit.Audit(path, explicitExe));
+            _coreResult = result;
+
+            _viewModel.CoreExecutableCandidates.Clear();
+            foreach (ExecutableCandidate candidate in result.ExecutableCandidates)
+            {
+                _viewModel.CoreExecutableCandidates.Add(candidate);
+            }
+
+            CoreExecutableSelector.Visibility = result.ExecutableCandidates.Count > 1
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            CoreExecutableSelector.SelectedItem = result.ExecutableCandidates.FirstOrDefault(c =>
+                string.Equals(c.FullPath, result.TargetExecutable, StringComparison.OrdinalIgnoreCase));
+
+            if (!result.Success || result.TargetImage is null)
+            {
+                CoreArchText.Text = "Invalid target";
+                CoreStatusText.Text = result.Error ?? "The PE audit failed.";
+                return;
+            }
+
+            CoreTargetPath.Text = result.TargetExecutable;
+            CoreArchText.Text = result.TargetImage.ArchitectureText + "  ·  " + result.TargetImage.SubsystemText;
+            CoreStatusText.Text = result.ProblemCount == 0
+                ? $"{result.ImportCount} imported modules resolved · no missing or mismatched runtime DLLs"
+                : $"{result.ProblemCount} issue(s): {result.MissingCount} missing · {result.MismatchCount} architecture mismatch · {result.CorruptCount} corrupt";
+
+            CoreFindings.ItemsSource = result.Findings
+                .Where(f => f.HasProblem || f.Status is DependencyStatus.OkLocal)
+                .Take(40)
+                .ToList();
+            CoreRuntimeList.ItemsSource = result.InstalledRuntimes;
+            CoreLaunchCard.Visibility = Visibility.Collapsed;
+        }
+        catch (Exception ex)
+        {
+            CoreArchText.Text = "Audit failed";
+            CoreStatusText.Text = ex.Message;
+            ShowToast("CoreFixLib audit failed: " + ex.Message, StatusKind.Error);
+        }
+    }
+
+    private async void CoreLaunch_Click(object sender, RoutedEventArgs e)
+    {
+        if (_coreResult is null || string.IsNullOrWhiteSpace(_coreResult.TargetExecutable))
+        {
+            ShowToast("Select an executable first.", StatusKind.Warning);
+            return;
+        }
+
+        CoreLaunchHeadline.Text = "Launching...";
+        CoreLaunchDetail.Text = "Monitoring startup and loaded modules.";
+        CoreLaunchCard.Visibility = Visibility.Visible;
+
+        try
+        {
+            LaunchMonitorResult result = await _crashMonitor.LaunchAsync(_coreResult.TargetExecutable);
+            CoreLaunchHeadline.Text = result.Headline + "  ·  " + result.ExitCodeText;
+            CoreLaunchDetail.Text = result.Diagnosis + " " + result.Suggestion;
+            ShowToast(result.Headline, result.Severity == "Success" ? StatusKind.Success : StatusKind.Warning);
+        }
+        catch (Exception ex)
+        {
+            CoreLaunchHeadline.Text = "Launch failed";
+            CoreLaunchDetail.Text = ex.Message;
+        }
+    }
+
+    private void CoreQuarantine_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: DependencyFinding finding } && !string.IsNullOrWhiteSpace(finding.ResolvedPath))
+        {
+            OperationOutcome outcome = DependencyAuditService.QuarantineBadDll(finding.ResolvedPath);
+            ShowToast(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
+            if (outcome.Success && _coreResult is not null)
+            {
+                _ = AuditCoreAsync(_coreResult.InputPath, _coreResult.TargetExecutable);
+            }
         }
     }
 
