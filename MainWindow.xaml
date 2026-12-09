@@ -1247,7 +1247,7 @@
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                         <StackPanel>
                                             <StackPanel Orientation="Horizontal">
-                                                <Viewbox Width="15" Height="15" Margin="0,0,7,0"><Path Data="M17.65,6.35 C16.2,4.9 14.21,4 12,4 C7.58,4 4,7.58 4,12 C4,16.42 7.58,20 12,20 C15.73,20 18.84,17.45 19.73,14 L17.65,14 C16.83,16.33 14.61,18 12,18 C8.69,18 6,15.31 6,12 C6,8.69 8.69,6 12,6 C13.66,6 15.14,6.69 16.22,7.78 L13,11 L20,11 L20,4 Z" Fill="{StaticResource TextSecondaryBrush}" /></Viewbox>
+                                                <Viewbox Width="15" Height="15" Margin="0,0,7,0"><Path Width="24" Height="24" Data="M12,2.5 L19.5,5.5 V11.2 C19.5,16.1 16.3,20.2 12,21.8 C7.7,20.2 4.5,16.1 4.5,11.2 V5.5 Z M8.8,12.2 L11,14.4 L15.4,9.8" Stroke="{StaticResource TextSecondaryBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent" /></Viewbox>
                                                 <TextBlock Text="Updates" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
                                             </StackPanel>
                                             <TextBlock Text="{Binding BaseVersion, StringFormat='Version {0}'}" Margin="0,9,0,0" FontSize="13" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
@@ -1371,7 +1371,7 @@
                             <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Uniform"><Path Width="24" Height="24" Data="M4,4 H10 V10 H4 Z M14,4 H20 V10 H14 Z M4,14 H10 V20 H4 Z M14,14 H20 V20 H14 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent" /></Viewbox>
                         </Button>
                         <Button x:Name="UpdatesTabButton" Style="{StaticResource DockIconButton}" Background="Transparent" ToolTip="Updates" ToolTipService.InitialShowDelay="200" Click="UpdatesTab_Click">
-                            <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Uniform"><Path Width="24" Height="24" Data="M5,3 H19 A2,2 0 0 1 21,5 V19 A2,2 0 0 1 19,21 H5 A2,2 0 0 1 3,19 V5 A2,2 0 0 1 5,3 Z M12,8 V8.1 M12,11 V16.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent" /></Viewbox>
+                            <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Uniform"><Path Width="24" Height="24" Data="M12,3 L20,7.5 V16.5 L12,21 L4,16.5 V7.5 Z M4,7.5 L12,12 L20,7.5 M12,12 V21 M8,5.25 L16,9.75" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent" /></Viewbox>
                         </Button>
                     </UniformGrid>
                 </Border>
