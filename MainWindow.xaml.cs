@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using System.Text;
+using System.Runtime.InteropServices;
 using WhyCantIDelete.Dialogs;
 using WhyCantIDelete.Interop;
 using WhyCantIDelete.Models;
@@ -506,11 +507,22 @@ public partial class MainWindow : Window
 
     private void AdminDragTimer_Tick(object? sender, EventArgs e)
     {
+        IntPtr hwnd = new WindowInteropHelper(this).Handle;
+        IntPtr foreground = NativeMethods.GetForegroundWindow();
+        NativeMethods.GetWindowThreadProcessId(foreground, out uint foregroundThread);
+        var gui = new NativeMethods.GUITHREADINFO
+        {
+            cbSize = (uint)Marshal.SizeOf<NativeMethods.GUITHREADINFO>()
+        };
+        bool guiInfoAvailable = foregroundThread != 0 && NativeMethods.GetGUIThreadInfo(foregroundThread, ref gui);
+        bool externalDrag = foreground != hwnd &&
+            ((guiInfoAvailable && gui.hwndCapture != IntPtr.Zero) ||
+             (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) != 0);
+
         if (!ProcessInspector.IsAdministrator || !IsDropEnabledPage() ||
-            NativeMethods.GetForegroundWindow() == new WindowInteropHelper(this).Handle ||
-            (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) == 0 ||
+            !externalDrag ||
             !NativeMethods.GetCursorPos(out NativeMethods.POINT point) ||
-            !NativeMethods.GetWindowRect(new WindowInteropHelper(this).Handle, out NativeMethods.RECT rect) ||
+            !NativeMethods.GetWindowRect(hwnd, out NativeMethods.RECT rect) ||
             point.X < rect.Left || point.X >= rect.Right || point.Y < rect.Top || point.Y >= rect.Bottom)
         {
             ResetDragOverlay();
