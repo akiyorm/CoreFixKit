@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
@@ -27,6 +27,40 @@ public partial class CoreFixLibView : UserControl
     private DependencyAuditResult? _coreResult;
     private LaunchMonitorResult? _lastLaunchResult;
     private bool _coreViewBusy;
+
+    private static bool IsQuarantineAuditTarget(DependencyAuditResult? result)
+    {
+        if (result is null)
+        {
+            return false;
+        }
+
+        return IsQuarantinePath(result.TargetExecutable) || IsQuarantinePath(result.InputPath);
+    }
+
+    private static bool IsQuarantinePath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        string normalized = path.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+        string marker = Path.DirectorySeparatorChar + ".corefix_quarantine" + Path.DirectorySeparatorChar;
+        return normalized.Contains(marker, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void UpdateCoreReportActionsVisibility()
+    {
+        if (CoreReportActionsGrid is null)
+        {
+            return;
+        }
+
+        CoreReportActionsGrid.Visibility = IsQuarantineAuditTarget(_coreResult)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+    }
 
     public CoreFixLibView()
     {
@@ -149,6 +183,8 @@ public partial class CoreFixLibView : UserControl
             CoreExecutableSelector.SelectedItem = result.ExecutableCandidates.FirstOrDefault(c =>
                 string.Equals(c.FullPath, result.TargetExecutable, StringComparison.OrdinalIgnoreCase));
 
+            UpdateCoreReportActionsVisibility();
+
             if (!result.Success || result.TargetImage is null)
             {
                 CoreArchText.Text = "Invalid target";
@@ -159,9 +195,8 @@ public partial class CoreFixLibView : UserControl
             CoreTargetPath.Text = result.TargetExecutable;
             CoreArchText.Text = result.TargetImage.ArchitectureText + "  ·  " + result.TargetImage.SubsystemText;
             CoreStatusText.Text = result.ProblemCount == 0
-                ? $"{result.ImportCount} imported modules resolved · no missing or mismatched runtime DLLs"
-                : $"{result.ProblemCount} issue(s): {result.MissingCount} missing · {result.MismatchCount} architecture mismatch · {result.CorruptCount} corrupt";
-
+                ? $"{result.ImportCount} imported modules resolved · no missing, mismatched, or incompatible runtime DLLs"
+                : $"{result.ProblemCount} issue(s): {result.MissingCount} missing · {result.MismatchCount} architecture mismatch · {result.CorruptCount} corrupt · {result.IncompatibleCount} incompatible";
             CoreFindings.ItemsSource = result.Findings
                 .Where(f => f.HasProblem || f.Status is DependencyStatus.OkLocal)
                 .Take(40)
@@ -196,6 +231,7 @@ public partial class CoreFixLibView : UserControl
         CoreFindings.ItemsSource = null;
         CoreRuntimeList.ItemsSource = null;
         CoreLaunchCard.Visibility = Visibility.Collapsed;
+        UpdateCoreReportActionsVisibility();
         await TransitionToCoreIdleAsync();
     }
 
@@ -416,7 +452,7 @@ public partial class CoreFixLibView : UserControl
         {
             LaunchMonitorResult result = await _crashMonitor.LaunchAsync(_coreResult.TargetExecutable);
             _lastLaunchResult = result;
-            CoreLaunchHeadline.Text = result.Headline + "  ·  " + result.ExitCodeText;
+            CoreLaunchHeadline.Text = result.Headline + "  Â·  " + result.ExitCodeText;
             CoreLaunchDetail.Text = result.Diagnosis + " " + result.Suggestion;
             ToastRequested?.Invoke(result.Headline, result.Severity == "Success" ? StatusKind.Success : StatusKind.Warning);
         }
@@ -706,3 +742,4 @@ public partial class CoreFixLibView : UserControl
         }
     }
 }
+

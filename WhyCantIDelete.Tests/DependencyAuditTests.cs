@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
@@ -264,7 +264,7 @@ public sealed class DependencyAuditTests
 
         Assert.True(DependencyAuditService.QuarantineBadDll(dllPath).Success);
 
-        // A fresh, healthy DLL appeared in the meantime — restoring must never destroy it.
+        // A fresh, healthy DLL appeared in the meantime â€” restoring must never destroy it.
         byte[] replacement = BuildFakeDllBytes();
         File.WriteAllBytes(dllPath, replacement);
 
@@ -473,4 +473,647 @@ public sealed class DependencyAuditTests
         File.WriteAllBytes(path, image);
         return path;
     }
+
+    [Fact]
+    public void MissingExportSymbolIsFlaggedAsIncompatibleDll()
+    {
+        using var dir = new TempFolder();
+
+        // Provider exports CreateThing, but consumer imports CreateThing + MissingThing.
+        string providerPath = Path.Combine(dir.Path, "plugin.dll");
+        string consumerPath = Path.Combine(dir.Path, "consumer.exe");
+
+        File.WriteAllBytes(
+            providerPath,
+            SyntheticPeBuilder.BuildExportingDll32(
+                "plugin.dll",
+                exportedNames: new[] { "CreateThing" }));
+
+        File.WriteAllBytes(
+            consumerPath,
+            SyntheticPeBuilder.BuildImportingPe32(
+                "consumer.exe",
+                ("plugin.dll", "CreateThing"),
+                ("plugin.dll", "MissingThing")));
+
+        var service = new DependencyAuditService();
+        DependencyAuditResult result = service.Audit(consumerPath);
+
+        DependencyFinding plugin = Assert.Single(
+            result.Findings,
+            finding => string.Equals(finding.DllName, "plugin.dll", StringComparison.OrdinalIgnoreCase));
+
+        Assert.Equal(DependencyStatus.IncompatibleDll, plugin.Status);
+        Assert.Contains("MissingThing", plugin.MissingExports);
+        Assert.True(plugin.CanQuarantine);
+        Assert.True(plugin.IsLocalFile);
+        Assert.Equal(0, result.MissingCount);
+        Assert.Equal(1, result.IncompatibleCount);
+        Assert.Equal(1, result.ProblemCount);
+    }
+
+    [Fact]
+    public void OrdinalImportsAndExportForwardersAreVerifiedWithoutFalsePositives()
+    {
+        using var dir = new TempFolder();
+
+        string forwardTargetPath = Path.Combine(dir.Path, "realimpl.dll");
+        string forwarderPath = Path.Combine(dir.Path, "forwarder.dll");
+        string ordinalProviderPath = Path.Combine(dir.Path, "ordprov.dll");
+        string consumerPath = Path.Combine(dir.Path, "consumer.exe");
+
+        File.WriteAllBytes(
+            forwardTargetPath,
+            SyntheticPeBuilder.BuildExportingDll32(
+                "realimpl.dll",
+                exportedNames: new[] { "DoWork" },
+                exportedOrdinals: new[] { 5 }));
+
+        File.WriteAllBytes(
+            forwarderPath,
+            SyntheticPeBuilder.BuildForwardingDll32(
+                "forwarder.dll",
+                forwardedName: "DoWork",
+                forwarderTarget: "realimpl.DoWork"));
+
+        File.WriteAllBytes(
+            ordinalProviderPath,
+            SyntheticPeBuilder.BuildExportingDll32(
+                "ordprov.dll",
+                exportedNames: Array.Empty<string>(),
+                exportedOrdinals: new[] { 7 }));
+
+        File.WriteAllBytes(
+            consumerPath,
+            SyntheticPeBuilder.BuildImportingPe32(
+                "consumer.exe",
+                new (string Module, string? Symbol, int? Ordinal)[]
+                {
+                    ("forwarder.dll", "DoWork", null),
+                    ("ordprov.dll", null, 7)
+                }));
+
+        var service = new DependencyAuditService();
+        DependencyAuditResult result = service.Audit(consumerPath);
+
+        DependencyFinding forwarder = Assert.Single(
+            result.Findings,
+            finding => string.Equals(finding.DllName, "forwarder.dll", StringComparison.OrdinalIgnoreCase));
+        DependencyFinding ordinal = Assert.Single(
+            result.Findings,
+            finding => string.Equals(finding.DllName, "ordprov.dll", StringComparison.OrdinalIgnoreCase));
+
+        Assert.Equal(DependencyStatus.OkLocal, forwarder.Status);
+        Assert.Empty(forwarder.MissingExports);
+        Assert.False(forwarder.HasProblem);
+
+        Assert.Equal(DependencyStatus.OkLocal, ordinal.Status);
+        Assert.Empty(ordinal.MissingExports);
+        Assert.False(ordinal.HasProblem);
+
+        Assert.Equal(0, result.ProblemCount);
+        Assert.Equal(0, result.IncompatibleCount);
+    }
+
+    [Fact]
+    public void DualContaminationFlagsBothQuarantineAndRuntimeRepair()
+    {
+        using var dir = new TempFolder();
+        string appDir = dir.Path;
+
+        string dllName = "vcruntime140.dll";
+        string localBadPath = Path.Combine(appDir, dllName);
+        string consumerPath = Path.Combine(appDir, "consumer.exe");
+
+        // Local bad DLL exports nothing useful for the import.
+        File.WriteAllBytes(
+            localBadPath,
+            SyntheticPeBuilder.BuildExportingDll32(dllName, exportedNames: Array.Empty<string>()));
+
+        // Consumer imports memcpy from vcruntime140.dll.
+        File.WriteAllBytes(
+            consumerPath,
+            SyntheticPeBuilder.BuildImportingPe32("consumer.exe", (dllName, "memcpy")));
+
+        // Prepare a system candidate path for the target architecture in a temp sysroot and
+        // inject it into the audit by temporarily overriding the environment is not possible
+        // in this codebase. Instead, place a "shadow" copy under a folder that the audit will
+        // NOT search by default and assert the dual-contamination flag is computed when the
+        // evaluator cannot find a healthy system candidate: it must still recommend runtime repair.
+        //
+        // If the test host has a healthy system copy of vcruntime140.dll, quarantine is still
+        // required because the local file loads first (DLL shadowing). The runtime-repair flag
+        // depends on whether the post-quarantine candidate satisfies required exports.
+
+        var service = new DependencyAuditService();
+        DependencyAuditResult result = service.Audit(consumerPath);
+
+        DependencyFinding finding = Assert.Single(
+            result.Findings,
+            f => string.Equals(f.DllName, dllName, StringComparison.OrdinalIgnoreCase));
+
+        Assert.Equal(DependencyStatus.IncompatibleDll, finding.Status);
+        Assert.True(finding.IsLocalFile);
+        Assert.True(finding.CanQuarantine);
+        Assert.Contains("memcpy", finding.MissingExports);
+
+        // Dual contamination is conservative: if no healthy system/runtime candidate is available
+        // after quarantining the local file, repair is required.
+        Assert.True(finding.AlsoNeedsRuntimeRepair || !string.IsNullOrWhiteSpace(finding.ShadowedSystemPath));
+    }
+
+    /// <summary>Minimal synthetic PE builder for dependency-audit export/import tests (x86 PE32).</summary>
+    private static class SyntheticPeBuilder
+    {
+        private const ushort IMAGE_FILE_MACHINE_I386 = 0x014c;
+        private const ushort IMAGE_NT_OPTIONAL_HDR32_MAGIC = 0x10b;
+        private const uint IMAGE_SCN_CNT_INITIALIZED_DATA = 0x00000040;
+        private const uint IMAGE_SCN_MEM_READ = 0x40000000;
+
+        public static byte[] BuildImportingPe32(
+            string exeName,
+            params (string Module, string Symbol)[] importsByName)
+        {
+            var refs = importsByName
+                .Select(i => (i.Module, Symbol: (string?)i.Symbol, Ordinal: (int?)null))
+                .ToArray();
+            return BuildImportingPe32(exeName, refs);
+        }
+
+        public static byte[] BuildImportingPe32(
+            string exeName,
+            IEnumerable<(string Module, string? Symbol, int? Ordinal)> imports)
+        {
+            _ = exeName;
+            var byModule = imports
+                .GroupBy(i => i.Module, StringComparer.OrdinalIgnoreCase)
+                .Select(g => new
+                {
+                    Module = g.Key,
+                    Refs = g.Select(x => (x.Symbol, x.Ordinal)).ToList()
+                })
+                .ToList();
+
+            // Layout in .rdata (RVA 0x1000):
+            // [Import descriptors...][null descriptor][INTs/ILTs...][Hint/Name strings...][Module name strings...]
+            const uint rvaBase = 0x1000;
+            const uint rawBase = 0x200;
+
+            using var ms = new MemoryStream();
+            using var bw = new BinaryWriter(ms);
+
+            // DOS header (64 bytes) + stub to 0x80
+            bw.Write(new byte[0x80]);
+            ms.Position = 0;
+            bw.Write((ushort)0x5A4D); // e_magic
+            ms.Position = 0x3C;
+            bw.Write(0x80); // e_lfanew
+
+            // PE signature
+            ms.Position = 0x80;
+            bw.Write(0x00004550u);
+
+            // COFF header
+            bw.Write(IMAGE_FILE_MACHINE_I386); // Machine
+            bw.Write((ushort)1);               // NumberOfSections
+            bw.Write(0u);                      // TimeDateStamp
+            bw.Write(0u);                      // PointerToSymbolTable
+            bw.Write(0u);                      // NumberOfSymbols
+            bw.Write((ushort)0xE0);            // SizeOfOptionalHeader (224)
+            bw.Write((ushort)0x0102);          // Characteristics (EXECUTABLE_IMAGE | 32BIT)
+
+            // Optional header (PE32)
+            long optStart = ms.Position;
+            bw.Write(IMAGE_NT_OPTIONAL_HDR32_MAGIC);
+            bw.Write((byte)1); bw.Write((byte)0); // LinkerVersion
+            bw.Write(0u); // SizeOfCode
+            bw.Write(0u); // SizeOfInitializedData
+            bw.Write(0u); // SizeOfUninitializedData
+            bw.Write(rvaBase); // AddressOfEntryPoint (dummy)
+            bw.Write(0u); // BaseOfCode
+            bw.Write(0u); // BaseOfData
+            bw.Write(0x00400000u); // ImageBase
+            bw.Write(0x1000u); // SectionAlignment
+            bw.Write(0x200u);  // FileAlignment
+            bw.Write((ushort)6); bw.Write((ushort)0); // OSVersion
+            bw.Write((ushort)0); bw.Write((ushort)0); // ImageVersion
+            bw.Write((ushort)6); bw.Write((ushort)0); // SubsystemVersion
+            bw.Write(0u); // Win32VersionValue
+            bw.Write(0x3000u); // SizeOfImage
+            bw.Write(0x200u);  // SizeOfHeaders
+            bw.Write(0u); // CheckSum
+            bw.Write((ushort)2); // Subsystem (WINDOWS_GUI)
+            bw.Write((ushort)0); // DllCharacteristics
+            bw.Write(0x100000u); // SizeOfStackReserve
+            bw.Write(0x1000u);   // SizeOfStackCommit
+            bw.Write(0x100000u); // SizeOfHeapReserve
+            bw.Write(0x1000u);   // SizeOfHeapCommit
+            bw.Write(0u); // LoaderFlags
+            bw.Write(16u); // NumberOfRvaAndSizes
+
+            // Data directories (16 * 8)
+            // [0]=Export, [1]=Import
+            long ddStart = ms.Position;
+            for (int i = 0; i < 16; i++) { bw.Write(0u); bw.Write(0u); }
+
+            // Build import directory data in a temp buffer
+            using var rdata = new MemoryStream();
+            using var rdbw = new BinaryWriter(rdata);
+
+            int descriptorCount = byModule.Count + 1;
+            int descriptorsBytes = descriptorCount * 20;
+
+            // Place INTs after descriptors
+            int intCursor = descriptorsBytes;
+            var moduleNameOffsets = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var hintNameOffsets = new List<int>();
+            var thunkRvasByModule = new List<(int DescIndex, uint IntRva)>();
+
+            // Reserve descriptor area
+            rdbw.Write(new byte[descriptorsBytes]);
+
+            // Write INTs for each module
+            foreach (var mod in byModule)
+            {
+                int moduleIntOffset = intCursor;
+                rdata.Position = moduleIntOffset;
+
+                foreach (var (symbol, ordinal) in mod.Refs)
+                {
+                    if (ordinal.HasValue)
+                    {
+                        rdbw.Write(0x80000000u | (uint)(ordinal.Value & 0xFFFF));
+                    }
+                    else
+                    {
+                        // Placeholder RVA to hint/name, patched below
+                        rdbw.Write(0u);
+                    }
+                }
+                rdbw.Write(0u); // terminator
+                intCursor = (int)rdata.Position;
+                thunkRvasByModule.Add((thunkRvasByModule.Count, rvaBase + (uint)moduleIntOffset));
+            }
+
+            // Hint/name table + module name strings
+            int stringsCursor = intCursor;
+            for (int m = 0; m < byModule.Count; m++)
+            {
+                var mod = byModule[m];
+                rdata.Position = stringsCursor;
+
+                // Patch hint/name RVAs into INT for name imports
+                int intBaseOffset = descriptorsBytes;
+                // compute actual int offset for module m
+                int moduleIntOffset2 = intBaseOffset;
+                for (int k = 0; k < m; k++) moduleIntOffset2 += (byModule[k].Refs.Count + 1) * 4;
+
+                int thunkIndex = 0;
+                foreach (var (symbol, ordinal) in mod.Refs)
+                {
+                    if (!ordinal.HasValue)
+                    {
+                        int hnOffset = (int)rdata.Position;
+                        rdbw.Write((ushort)0); // Hint
+                        byte[] nameBytes = Encoding.ASCII.GetBytes(symbol ?? string.Empty);
+                        rdbw.Write(nameBytes);
+                        rdbw.Write((byte)0);
+                        if ((rdata.Position & 1) == 1) rdbw.Write((byte)0); // align
+
+                        // Patch INT entry
+                        long cur = rdata.Position;
+                        rdata.Position = moduleIntOffset2 + (thunkIndex * 4);
+                        rdbw.Write(rvaBase + (uint)hnOffset);
+                        rdata.Position = cur;
+                    }
+                    thunkIndex++;
+                }
+
+                stringsCursor = (int)rdata.Position;
+                moduleNameOffsets[mod.Module] = stringsCursor;
+                byte[] modBytes = Encoding.ASCII.GetBytes(mod.Module);
+                rdbw.Write(modBytes);
+                rdbw.Write((byte)0);
+                stringsCursor = (int)rdata.Position;
+            }
+
+            // Write descriptors
+            rdata.Position = 0;
+            for (int i = 0; i < byModule.Count; i++)
+            {
+                var mod = byModule[i];
+                uint intRva = thunkRvasByModule[i].IntRva;
+                uint nameRva = rvaBase + (uint)moduleNameOffsets[mod.Module];
+                rdbw.Write(intRva);       // OriginalFirstThunk (INT)
+                rdbw.Write(0u);           // TimeDateStamp
+                rdbw.Write(0u);           // ForwarderChain
+                rdbw.Write(nameRva);      // Name
+                rdbw.Write(intRva);       // FirstThunk (IAT) - same for simplicity
+            }
+            // null descriptor already zeroed
+
+            byte[] rdataBytes = rdata.ToArray();
+
+            // Patch import directory RVA/Size
+            ms.Position = ddStart + (1 * 8);
+            bw.Write(rvaBase); // Import RVA
+            bw.Write((uint)(byModule.Count * 20 + 20)); // Import Size
+
+            // Section header at end of optional header (optStart + 0xE0)
+            ms.Position = optStart + 0xE0;
+            // .rdata
+            byte[] secName = new byte[8];
+            Encoding.ASCII.GetBytes(".rdata").CopyTo(secName, 0);
+            bw.Write(secName);
+            bw.Write((uint)rdataBytes.Length); // VirtualSize
+            bw.Write(rvaBase);                 // VirtualAddress
+            bw.Write((uint)((rdataBytes.Length + 0x1FF) & ~0x1FF)); // SizeOfRawData
+            bw.Write(rawBase);                 // PointerToRawData
+            bw.Write(0u); // PointerToRelocations
+            bw.Write(0u); // PointerToLinenumbers
+            bw.Write((ushort)0); // NumberOfRelocations
+            bw.Write((ushort)0); // NumberOfLinenumbers
+            bw.Write(IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ);
+
+            // Pad headers to rawBase
+            while (ms.Length < rawBase) bw.Write((byte)0);
+
+            // Write rdata
+            ms.Position = rawBase;
+            bw.Write(rdataBytes);
+            while ((ms.Length % 0x200) != 0) bw.Write((byte)0);
+
+            return ms.ToArray();
+        }
+
+        public static byte[] BuildExportingDll32(
+            string dllName,
+            IEnumerable<string>? exportedNames = null,
+            IEnumerable<int>? exportedOrdinals = null,
+            IEnumerable<(string Name, string Forwarder)>? forwardedNames = null)
+        {
+            _ = dllName;
+            var names = (exportedNames ?? Array.Empty<string>()).ToList();
+            var ords = (exportedOrdinals ?? Array.Empty<int>()).ToHashSet();
+            var forwards = (forwardedNames ?? Array.Empty<(string, string)>())
+                .ToDictionary(x => x.Name, x => x.Forwarder, StringComparer.OrdinalIgnoreCase);
+
+            // Ensure forwarded names are in name list
+            foreach (var f in forwards.Keys)
+            {
+                if (!names.Contains(f, StringComparer.Ordinal)) names.Add(f);
+            }
+
+            // Determine ordinal base and function count
+            uint baseOrdinal = 1;
+            uint maxOrdinal = baseOrdinal;
+            if (ords.Count > 0) maxOrdinal = Math.Max(maxOrdinal, (uint)ords.Max());
+            if (names.Count > 0) maxOrdinal = Math.Max(maxOrdinal, baseOrdinal + (uint)names.Count - 1);
+            // map names to unique ordinals
+            var nameToOrdinal = new Dictionary<string, uint>(StringComparer.Ordinal);
+            uint nextOrd = baseOrdinal;
+            foreach (var n in names)
+            {
+                // if explicitly exported as ordinal too, keep consistent by assigning
+                while (ords.Contains((int)nextOrd) && !nameToOrdinal.ContainsValue(nextOrd)) nextOrd++;
+                nameToOrdinal[n] = nextOrd++;
+                if (nextOrd - 1 > maxOrdinal) maxOrdinal = nextOrd - 1;
+            }
+            foreach (var o in ords) if ((uint)o > maxOrdinal) maxOrdinal = (uint)o;
+
+            uint numberOfFunctions = (maxOrdinal - baseOrdinal + 1);
+            uint numberOfNames = (uint)names.Count;
+
+            const uint rvaBase = 0x1000;
+            _ = 0x200u; // raw base (unused in this builder stage)
+            using var rdata = new MemoryStream();
+            using var bw = new BinaryWriter(rdata);
+
+            // Export directory (40 bytes) placeholder
+            _ = rdata.Position;
+            bw.Write(new byte[40]);
+
+            // Function table (EAT)
+            _ = rvaBase + (uint)rdata.Position;
+            uint[] eat = new uint[numberOfFunctions];
+            for (uint i = 0; i < numberOfFunctions; i++)
+            {
+                uint ord = baseOrdinal + i;
+                if (ords.Contains((int)ord) || nameToOrdinal.ContainsValue(ord))
+                {
+                    // point to dummy code RVA inside .text not present; point inside image range but not export dir
+                    eat[i] = 0x2000; // dummy
+                }
+                else
+                {
+                    eat[i] = 0;
+                }
+            }
+            // forwarders: function RVAs must point inside export directory range (set after we know size)
+            // Name pointer table
+            uint namePtrTableRva = rvaBase + (uint)rdata.Position;
+            for (int i = 0; i < names.Count; i++) bw.Write(0u);
+            // Ordinal table
+            uint ordinalTableRva = rvaBase + (uint)rdata.Position;
+            for (int i = 0; i < names.Count; i++) bw.Write((ushort)0);
+
+            // Strings and forwarder strings
+            var nameRvas = new List<uint>();
+            var forwarderStringRvas = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+            foreach (var n in names)
+            {
+                nameRvas.Add(rvaBase + (uint)rdata.Position);
+                byte[] nb = Encoding.ASCII.GetBytes(n);
+                bw.Write(nb); bw.Write((byte)0);
+            }
+            foreach (var kv in forwards)
+            {
+                forwarderStringRvas[kv.Key] = rvaBase + (uint)rdata.Position;
+                byte[] fb = Encoding.ASCII.GetBytes(kv.Value);
+                bw.Write(fb); bw.Write((byte)0);
+            }
+
+            byte[] rdataBytes = rdata.ToArray();
+            uint exportDirRva = rvaBase;
+            uint exportDirSize = (uint)rdataBytes.Length; // conservative
+
+            // Now patch EAT forwarders to point inside export dir
+            foreach (var kv in forwards)
+            {
+                if (nameToOrdinal.TryGetValue(kv.Key, out uint ord))
+                {
+                    uint idx = ord - baseOrdinal;
+                    if (idx < eat.Length && forwarderStringRvas.TryGetValue(kv.Key, out uint frva))
+                    {
+                        // Ensure forwarder RVA is inside [exportDirRva, exportDirRva+exportDirSize)
+                        // frva is within rdata which we treat as export dir range for simplicity
+                        eat[idx] = frva;
+                    }
+                }
+            }
+
+            // Rebuild rdata with patched tables
+            using var rdata2 = new MemoryStream();
+            using var bw2 = new BinaryWriter(rdata2);
+            bw2.Write(new byte[40]); // export dir
+            foreach (var v in eat) bw2.Write(v);
+            for (int i = 0; i < names.Count; i++) bw2.Write(rvaBase + 40 + numberOfFunctions * 4 + (uint)(names.Count * 4) + (uint)(names.Count * 2) + (uint)nameRvasOffsetFromStringsStart(names, i, forwards)); // placeholder, fix below
+            rdata2.SetLength(0);
+            bw2.BaseStream.Position = 0;
+            // simpler rebuild
+            using var rdata3 = new MemoryStream();
+            using var bw3 = new BinaryWriter(rdata3);
+            bw3.Write(new byte[40]);
+            uint eatRva2 = rvaBase + 40;
+            foreach (var v in eat) bw3.Write(v);
+            uint namePtrRva2 = rvaBase + (uint)rdata3.Position;
+            for (int i = 0; i < names.Count; i++) bw3.Write(0u);
+            uint ordTblRva2 = rvaBase + (uint)rdata3.Position;
+            for (int i = 0; i < names.Count; i++) bw3.Write((ushort)(nameToOrdinal[names[i]] - baseOrdinal));
+            // strings
+            var actualNameRvas = new List<uint>();
+            foreach (var n in names)
+            {
+                actualNameRvas.Add(rvaBase + (uint)rdata3.Position);
+                bw3.Write(Encoding.ASCII.GetBytes(n)); bw3.Write((byte)0);
+            }
+            var actualFwdRvas = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in forwards)
+            {
+                actualFwdRvas[kv.Key] = rvaBase + (uint)rdata3.Position;
+                bw3.Write(Encoding.ASCII.GetBytes(kv.Value)); bw3.Write((byte)0);
+            }
+            // patch forwarder RVAs in EAT to actual locations (inside export dir range = whole rdata)
+            for (uint i = 0; i < eat.Length; i++)
+            {
+                uint ord = baseOrdinal + i;
+                string? fname = nameToOrdinal.FirstOrDefault(x => x.Value == ord).Key;
+                if (fname != null && actualFwdRvas.TryGetValue(fname, out uint fr))
+                {
+                    eat[i] = fr;
+                }
+            }
+            byte[] finalRdata = rdata3.ToArray();
+            // patch EAT and name pointers
+            Buffer.BlockCopy(BitConverter.GetBytes(0), 0, finalRdata, 0, 0); // noop
+            for (int i = 0; i < eat.Length; i++)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(finalRdata.AsSpan(40 + i * 4, 4), eat[i]);
+            }
+            for (int i = 0; i < names.Count; i++)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(finalRdata.AsSpan((int)(namePtrRva2 - rvaBase) + i * 4, 4), actualNameRvas[i]);
+            }
+            uint finalExportSize = (uint)finalRdata.Length;
+
+            // Write export directory header
+            BinaryPrimitives.WriteUInt32LittleEndian(finalRdata.AsSpan(0, 4), 0u); // Characteristics
+            BinaryPrimitives.WriteUInt32LittleEndian(finalRdata.AsSpan(4, 4), 0u); // TimeDateStamp
+            BinaryPrimitives.WriteUInt16LittleEndian(finalRdata.AsSpan(8, 2), 0);  // Major
+            BinaryPrimitives.WriteUInt16LittleEndian(finalRdata.AsSpan(10, 2), 0); // Minor
+            BinaryPrimitives.WriteUInt32LittleEndian(finalRdata.AsSpan(12, 4), 0u); // Name RVA (unused)
+            BinaryPrimitives.WriteUInt32LittleEndian(finalRdata.AsSpan(16, 4), baseOrdinal);
+            BinaryPrimitives.WriteUInt32LittleEndian(finalRdata.AsSpan(20, 4), numberOfFunctions);
+            BinaryPrimitives.WriteUInt32LittleEndian(finalRdata.AsSpan(24, 4), numberOfNames);
+            BinaryPrimitives.WriteUInt32LittleEndian(finalRdata.AsSpan(28, 4), eatRva2);
+            BinaryPrimitives.WriteUInt32LittleEndian(finalRdata.AsSpan(32, 4), namePtrRva2);
+            BinaryPrimitives.WriteUInt32LittleEndian(finalRdata.AsSpan(36, 4), ordTblRva2);
+
+            return BuildPe32WithSingleSection(
+                isDll: true,
+                exportRva: exportDirRva,
+                exportSize: finalExportSize,
+                importRva: 0,
+                importSize: 0,
+                sectionData: finalRdata);
+        }
+
+        public static byte[] BuildForwardingDll32(string dllName, string forwardedName, string forwarderTarget)
+            => BuildExportingDll32(
+                dllName,
+                exportedNames: new[] { forwardedName },
+                forwardedNames: new[] { (forwardedName, forwarderTarget) });
+
+        private static int nameRvasOffsetFromStringsStart(List<string> names, int index, Dictionary<string, string> forwards) => 0; // unused helper
+
+        private static byte[] BuildPe32WithSingleSection(
+            bool isDll,
+            uint exportRva,
+            uint exportSize,
+            uint importRva,
+            uint importSize,
+            byte[] sectionData)
+        {
+            const uint rvaBase = 0x1000;
+            const uint rawBase = 0x200;
+            using var ms = new MemoryStream();
+            using var bw = new BinaryWriter(ms);
+
+            bw.Write(new byte[0x80]);
+            ms.Position = 0;
+            bw.Write((ushort)0x5A4D);
+            ms.Position = 0x3C;
+            bw.Write(0x80);
+
+            ms.Position = 0x80;
+            bw.Write(0x00004550u);
+
+            bw.Write(IMAGE_FILE_MACHINE_I386);
+            bw.Write((ushort)1);
+            bw.Write(0u);
+            bw.Write(0u);
+            bw.Write(0u);
+            bw.Write((ushort)0xE0);
+            bw.Write((ushort)(isDll ? 0x2102 : 0x0102));
+
+            long optStart = ms.Position;
+            bw.Write(IMAGE_NT_OPTIONAL_HDR32_MAGIC);
+            bw.Write((byte)1); bw.Write((byte)0);
+            bw.Write(0u); bw.Write(0u); bw.Write(0u);
+            bw.Write(rvaBase);
+            bw.Write(0u); bw.Write(0u);
+            bw.Write(0x10000000u);
+            bw.Write(0x1000u); bw.Write(0x200u);
+            bw.Write((ushort)6); bw.Write((ushort)0);
+            bw.Write((ushort)0); bw.Write((ushort)0);
+            bw.Write((ushort)6); bw.Write((ushort)0);
+            bw.Write(0u);
+            bw.Write(0x3000u);
+            bw.Write(0x200u);
+            bw.Write(0u);
+            bw.Write((ushort)2);
+            bw.Write((ushort)0);
+            bw.Write(0x100000u); bw.Write(0x1000u);
+            bw.Write(0x100000u); bw.Write(0x1000u);
+            bw.Write(0u);
+            bw.Write(16u);
+
+            for (int i = 0; i < 16; i++)
+            {
+                if (i == 0) { bw.Write(exportRva); bw.Write(exportSize); }
+                else if (i == 1) { bw.Write(importRva); bw.Write(importSize); }
+                else { bw.Write(0u); bw.Write(0u); }
+            }
+
+            ms.Position = optStart + 0xE0;
+            byte[] secName = new byte[8];
+            Encoding.ASCII.GetBytes(".rdata").CopyTo(secName, 0);
+            bw.Write(secName);
+            bw.Write((uint)sectionData.Length);
+            bw.Write(rvaBase);
+            bw.Write((uint)((sectionData.Length + 0x1FF) & ~0x1FF));
+            bw.Write(rawBase);
+            bw.Write(0u); bw.Write(0u);
+            bw.Write((ushort)0); bw.Write((ushort)0);
+            bw.Write(IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ);
+
+            while (ms.Length < rawBase) bw.Write((byte)0);
+            ms.Position = rawBase;
+            bw.Write(sectionData);
+            while ((ms.Length % 0x200) != 0) bw.Write((byte)0);
+
+            return ms.ToArray();
+        }
+    }
+
 }

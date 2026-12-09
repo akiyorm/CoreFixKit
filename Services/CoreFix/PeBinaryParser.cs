@@ -4,6 +4,24 @@ using System.Text;
 
 namespace WhyCantIDelete.Services.CoreFix;
 
+/// <summary>Parsed IMAGE_DIRECTORY_ENTRY_EXPORT metadata for a PE image.</summary>
+public sealed class PeExportTable
+{
+    public bool IsValid { get; init; }
+
+    public uint NumberOfNames { get; init; }
+
+    public uint NumberOfFunctions { get; init; }
+
+    public HashSet<string> ExportedNames { get; } = new(StringComparer.Ordinal);
+
+    public HashSet<int> ExportedOrdinals { get; } = new();
+
+    public Dictionary<string, string> ForwardedNames { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public Dictionary<int, string> ForwardedOrdinals { get; } = new();
+}
+
 /// <summary>Architecture encoded in IMAGE_FILE_HEADER.Machine.</summary>
 public enum PeArchitecture
 {
@@ -64,6 +82,9 @@ public sealed class PeImageInfo
     /// can never block process startup, so they are tracked separately from eager imports.
     /// </summary>
     public List<string> DelayLoadModules { get; } = new();
+
+    /// <summary>IMAGE_DIRECTORY_ENTRY_EXPORT table, when present and parseable.</summary>
+    public PeExportTable? Exports { get; set; }
 
     public string ArchitectureText => Architecture switch
     {
@@ -543,6 +564,7 @@ public static class PeBinaryParser
 
             var importDirectory = Directory(1);
             var delayDirectory = Directory(13);
+            var exportDirectory = Directory(0);
 
             WalkImportDirectory(importDirectory.Rva, MaxDescriptors, info.ImportModules, isDelay: false);
 
@@ -557,6 +579,136 @@ public static class PeBinaryParser
                     MaxDelayDescriptors,
                     info.DelayLoadModules,
                     isDelay: true);
+            }
+
+            // ---- IMAGE_DIRECTORY_ENTRY_EXPORT (index 0, Data Directory [0]) ----
+            if (exportDirectory.Rva != 0 && exportDirectory.Size != 0)
+            {
+                long exportDirOffset = RvaToOffset(exportDirectory.Rva);
+                if (exportDirOffset >= 0)
+                {
+                    const int exportHeaderSize = 40;
+                    const int maxExportedNames = 65536;
+                    const int maxExportedFunctions = 65536;
+
+                    byte[]? exportHeader = reader.Read(exportDirOffset, exportHeaderSize);
+                    if (exportHeader is not null)
+                    {
+                        uint exportBase = BinaryPrimitives.ReadUInt32LittleEndian(exportHeader.AsSpan(16, 4));
+                        uint numberOfFunctions = BinaryPrimitives.ReadUInt32LittleEndian(exportHeader.AsSpan(20, 4));
+                        uint numberOfNames = BinaryPrimitives.ReadUInt32LittleEndian(exportHeader.AsSpan(24, 4));
+                        uint addressOfFunctionsRva = BinaryPrimitives.ReadUInt32LittleEndian(exportHeader.AsSpan(28, 4));
+                        uint addressOfNamesRva = BinaryPrimitives.ReadUInt32LittleEndian(exportHeader.AsSpan(32, 4));
+                        uint addressOfOrdinalsRva = BinaryPrimitives.ReadUInt32LittleEndian(exportHeader.AsSpan(36, 4));
+
+                        var exports = new PeExportTable
+                        {
+                            IsValid = true,
+                            NumberOfNames = numberOfNames,
+                            NumberOfFunctions = numberOfFunctions
+                        };
+
+                        uint exportDirStart = exportDirectory.Rva;
+                        uint exportDirEnd = exportDirectory.Rva + exportDirectory.Size;
+
+                        bool IsForwarderRva(uint functionRva)
+                            => functionRva >= exportDirStart && functionRva < exportDirEnd;
+
+                        long functionTableOffset = RvaToOffset(addressOfFunctionsRva);
+                        long namePointerTableOffset = RvaToOffset(addressOfNamesRva);
+                        long ordinalTableOffset = RvaToOffset(addressOfOrdinalsRva);
+
+                        if (functionTableOffset >= 0 && numberOfFunctions > 0)
+                        {
+                            int boundedFunctions = (int)Math.Min(numberOfFunctions, maxExportedFunctions);
+                            byte[]? functionTable = reader.Read(functionTableOffset, boundedFunctions * 4);
+
+                            if (functionTable is not null)
+                            {
+                                for (int functionIndex = 0; functionIndex < boundedFunctions; functionIndex++)
+                                {
+                                    uint functionRva = BinaryPrimitives.ReadUInt32LittleEndian(
+                                        functionTable.AsSpan(functionIndex * 4, 4));
+
+                                    if (functionRva == 0)
+                                    {
+                                        continue;
+                                    }
+
+                                    int ordinal = unchecked((int)(exportBase + (uint)functionIndex));
+                                    exports.ExportedOrdinals.Add(ordinal);
+
+                                    if (IsForwarderRva(functionRva))
+                                    {
+                                        string? forwarder = ReadAsciiName(functionRva, MaxNameLength, requirePrintable: false);
+                                        if (!string.IsNullOrWhiteSpace(forwarder))
+                                        {
+                                            exports.ForwardedOrdinals[ordinal] = forwarder;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (namePointerTableOffset >= 0 &&
+                            ordinalTableOffset >= 0 &&
+                            numberOfNames > 0)
+                        {
+                            int boundedNames = (int)Math.Min(numberOfNames, maxExportedNames);
+                            byte[]? namePointers = reader.Read(namePointerTableOffset, boundedNames * 4);
+                            byte[]? nameOrdinals = reader.Read(ordinalTableOffset, boundedNames * 2);
+
+                            if (namePointers is not null && nameOrdinals is not null)
+                            {
+                                for (int nameIndex = 0; nameIndex < boundedNames; nameIndex++)
+                                {
+                                    uint nameRva = BinaryPrimitives.ReadUInt32LittleEndian(
+                                        namePointers.AsSpan(nameIndex * 4, 4));
+                                    string? exportedName = ReadAsciiName(nameRva, MaxNameLength, requirePrintable: false);
+
+                                    if (string.IsNullOrWhiteSpace(exportedName))
+                                    {
+                                        continue;
+                                    }
+
+                                    exports.ExportedNames.Add(exportedName);
+
+                                    ushort functionIndex = BinaryPrimitives.ReadUInt16LittleEndian(
+                                        nameOrdinals.AsSpan(nameIndex * 2, 2));
+
+                                    if (functionIndex >= numberOfFunctions || functionTableOffset < 0)
+                                    {
+                                        continue;
+                                    }
+
+                                    byte[]? functionEntry = reader.Read(
+                                        functionTableOffset + (functionIndex * 4L),
+                                        4);
+
+                                    if (functionEntry is null)
+                                    {
+                                        continue;
+                                    }
+
+                                    uint functionRva = BinaryPrimitives.ReadUInt32LittleEndian(functionEntry);
+                                    int ordinal = unchecked((int)(exportBase + functionIndex));
+
+                                    if (IsForwarderRva(functionRva))
+                                    {
+                                        string? forwarder = ReadAsciiName(functionRva, MaxNameLength, requirePrintable: false);
+                                        if (!string.IsNullOrWhiteSpace(forwarder))
+                                        {
+                                            exports.ForwardedNames[exportedName] = forwarder;
+                                            exports.ForwardedOrdinals.TryAdd(ordinal, forwarder);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        info.Exports = exports;
+                    }
+                }
             }
 
             info.IsValid = true;

@@ -16,7 +16,12 @@ public enum DependencyStatus
     ApiSetOs,
     Missing,
     ArchitectureMismatch,
-    CorruptedImage
+    CorruptedImage,
+    /// <summary>
+    /// The resolved physical DLL/EXE exists, but its export table does not satisfy
+    /// the symbols imported by the current dependency edge.
+    /// </summary>
+    IncompatibleDll
 }
 
 /// <summary>One executable candidate found inside a selected game/application folder.</summary>
@@ -216,12 +221,32 @@ public sealed class DependencyFinding : INotifyPropertyChanged
     /// <summary>Populated by the audit when a matching <c>.bak</c> exists in <c>.corefix_quarantine</c>.</summary>
     public bool CanRestoreQuarantine { get; set; }
 
+    /// <summary>
+    /// Eagerly imported symbols/ordinals that are not exported by the resolved physical DLL.
+    /// Capped during audit for UI/report readability.
+    /// </summary>
+    public List<string> MissingExports { get; } = new();
+
+    /// <summary>
+    /// When a bad local DLL shadows a valid system/runtime DLL, this points to the
+    /// shadowed system path for diagnostics only. Never quarantine this path.
+    /// </summary>
+    public string? ShadowedSystemPath { get; set; }
+
+    /// <summary>
+    /// True when the resolved bad local DLL is incompatible and the matched system/runtime
+    /// DLL is also missing, incompatible, or cannot satisfy the same imports.
+    /// </summary>
+    public bool AlsoNeedsRuntimeRepair { get; set; }
+
     public bool ShowDelayLoadBadge => IsDelayLoad;
 
-    public bool CanInstallRuntime => Status == DependencyStatus.Missing &&
+    public bool CanInstallRuntime =>
+        (Status == DependencyStatus.Missing || AlsoNeedsRuntimeRepair) &&
         Runtime?.SupportsSilentInstall == true;
 
-    public bool CanOpenDownloadPage => Status == DependencyStatus.Missing &&
+    public bool CanOpenDownloadPage =>
+        (Status == DependencyStatus.Missing || AlsoNeedsRuntimeRepair) &&
         Runtime?.SupportsSilentInstall != true &&
         !string.IsNullOrWhiteSpace(Runtime?.InfoOrManualUrl);
 
@@ -284,10 +309,13 @@ public sealed class DependencyFinding : INotifyPropertyChanged
     public bool HasProblem => Status is
         DependencyStatus.Missing or
         DependencyStatus.ArchitectureMismatch or
-        DependencyStatus.CorruptedImage;
+        DependencyStatus.CorruptedImage or
+        DependencyStatus.IncompatibleDll;
 
     public bool CanQuarantine => IsLocalFile &&
-        Status is DependencyStatus.ArchitectureMismatch or DependencyStatus.CorruptedImage;
+        Status is DependencyStatus.ArchitectureMismatch
+            or DependencyStatus.CorruptedImage
+            or DependencyStatus.IncompatibleDll;
 
     public bool CanWinget => Runtime is { IsQuarantineAdvisory: false } &&
         !string.IsNullOrWhiteSpace(Runtime.WingetId(ExpectedArchitecture)) &&
@@ -303,6 +331,7 @@ public sealed class DependencyFinding : INotifyPropertyChanged
         DependencyStatus.Missing => "MISSING",
         DependencyStatus.ArchitectureMismatch => "ARCH MISMATCH",
         DependencyStatus.CorruptedImage => "CORRUPT FILE",
+        DependencyStatus.IncompatibleDll => "INCOMPATIBLE",
         DependencyStatus.ApiSetUcrt => "UCRT",
         DependencyStatus.ApiSetOs => "WINDOWS API SET",
         DependencyStatus.OkLocal => "LOCAL",
@@ -314,6 +343,7 @@ public sealed class DependencyFinding : INotifyPropertyChanged
         DependencyStatus.Missing => "Required DLL is missing",
         DependencyStatus.ArchitectureMismatch => "Architecture mismatch · causes 0xc000007b",
         DependencyStatus.CorruptedImage => "Corrupt or zero-byte image · causes 0xc000007b / 0xc000012f",
+        DependencyStatus.IncompatibleDll => "Export/import mismatch · causes 0xc000007b / 0xc0000135",
         DependencyStatus.ApiSetUcrt => "Resolved by the Universal C Runtime",
         DependencyStatus.ApiSetOs => "Built-in Windows API set",
         DependencyStatus.OkLocal => "Resolved from the application folder",
@@ -325,6 +355,7 @@ public sealed class DependencyFinding : INotifyPropertyChanged
         DependencyStatus.Missing => AmberBrush,
         DependencyStatus.ArchitectureMismatch => RoseBrush,
         DependencyStatus.CorruptedImage => RoseBrush,
+        DependencyStatus.IncompatibleDll => RoseBrush,
         DependencyStatus.ApiSetUcrt => BlueBrush,
         DependencyStatus.ApiSetOs => MutedBrush,
         DependencyStatus.OkLocal => PurpleBrush,
@@ -355,6 +386,33 @@ public sealed class DependencyFinding : INotifyPropertyChanged
                    ". Quarantine it, then reinstall the component that owns it.";
         }
 
+        if (Status == DependencyStatus.IncompatibleDll)
+        {
+            string exportSummary = FormatMissingExports(MissingExports);
+
+            string detail = "Resolved module at " + (ResolvedPath ?? "unknown path") +
+                            " does not export required entr" + (MissingExports.Count == 1 ? "y" : "ies") +
+                            ": " + exportSummary + ".";
+
+            if (!string.IsNullOrWhiteSpace(ShadowedSystemPath))
+            {
+                detail += " The compatible system copy was detected at " + ShadowedSystemPath +
+                          " but this local file will load first (DLL shadowing).";
+            }
+
+            if (IsLocalFile && CanQuarantine)
+            {
+                detail += " Quarantine the local file so Windows can resolve the system/runtime copy.";
+            }
+
+            if (AlsoNeedsRuntimeRepair)
+            {
+                detail += " The expected system/runtime copy is also missing or incompatible, so runtime repair is required after quarantining the local file.";
+            }
+
+            return detail;
+        }
+
         if (Status == DependencyStatus.Missing)
         {
             return Runtime?.IsQuarantineAdvisory == true
@@ -370,6 +428,25 @@ public sealed class DependencyFinding : INotifyPropertyChanged
         }
 
         return "Resolved by the Windows loader.";
+    }
+
+    private static string FormatMissingExports(IReadOnlyList<string> exports)
+    {
+        if (exports.Count == 0)
+        {
+            return "(not available)";
+        }
+
+        const int max = 8;
+        var shown = exports.Take(max).ToList();
+        string joined = string.Join(", ", shown);
+
+        if (exports.Count > max)
+        {
+            joined += ", +" + (exports.Count - max) + " more";
+        }
+
+        return joined;
     }
 
     public string RemediationText => Runtime?.DisplayName(ExpectedArchitecture)
@@ -467,6 +544,8 @@ public sealed class DependencyAuditResult
     public int MismatchCount => Findings.Count(f => f.Status == DependencyStatus.ArchitectureMismatch);
 
     public int CorruptCount => Findings.Count(f => f.Status == DependencyStatus.CorruptedImage);
+
+    public int IncompatibleCount => Findings.Count(f => f.Status == DependencyStatus.IncompatibleDll);
 
     public int ProblemCount => Findings.Count(f => f.HasProblem);
 

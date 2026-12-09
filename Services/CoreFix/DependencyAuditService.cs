@@ -1,3 +1,4 @@
+﻿using System.Diagnostics;
 using System.IO;
 using Microsoft.Win32;
 using WhyCantIDelete.Models;
@@ -176,6 +177,27 @@ public sealed class DependencyAuditService
         // Check ucrtbase in target arch system dir
         bool ucrtbaseExists = File.Exists(Path.Combine(sysDir, "ucrtbase.dll"));
 
+        // Per-audit PE parse cache. Do not store across audits (export verification is on-demand).
+        var parsedPeCache = new Dictionary<string, PeImageInfo>(StringComparer.OrdinalIgnoreCase)
+        {
+            [targetExe] = rootPe
+        };
+
+        PeImageInfo GetOrParsePe(string path)
+        {
+            if (parsedPeCache.TryGetValue(path, out PeImageInfo? cached))
+            {
+                return cached;
+            }
+
+            PeImageInfo parsed = PeBinaryParser.Parse(path);
+            parsedPeCache[path] = parsed;
+            return parsed;
+        }
+
+        // Import edge refs per resolved module name (symbols/ordinals actually required by edges).
+        var edgeRefs = new Dictionary<string, List<PeImportReference>>(StringComparer.OrdinalIgnoreCase);
+
         // Walk dependencies recursively with cycle detection. Each queue entry remembers whether
         // its parent chain was reachable only through delay-load edges, so every discovery below
         // it can be labelled correctly.
@@ -215,6 +237,22 @@ public sealed class DependencyAuditService
 
                 finding.RequiredBy.Add(currentFileName);
 
+                // Record the specific imported symbols/ordinals required by this dependency edge.
+                if (!edgeRefs.TryGetValue(dllName, out var refs))
+                {
+                    refs = new List<PeImportReference>();
+                    edgeRefs[dllName] = refs;
+                }
+
+                foreach (PeImportReference importRef in currentPe.Imports)
+                {
+                    if (string.Equals(importRef.Module, dllName, StringComparison.OrdinalIgnoreCase) &&
+                        importRef.IsDelayLoad == edgeIsDelayLoad)
+                    {
+                        refs.Add(importRef);
+                    }
+                }
+
                 // If already resolved, continue
                 if (finding.Status != DependencyStatus.Missing && finding.ResolvedPath != null)
                 {
@@ -236,7 +274,7 @@ public sealed class DependencyAuditService
                         {
                             finding.Status = DependencyStatus.Missing;
                             finding.Runtime = RuntimeKnowledgeBase.Resolve(dllName, targetArch);
-                            finding.Guidance = "Universal C Runtime (UCRT) / Visual C++ 2015–2022 is missing.";
+                            finding.Guidance = "Universal C Runtime (UCRT) / Visual C++ 2015â€“2022 is missing.";
                         }
                     }
                     else
@@ -256,6 +294,17 @@ public sealed class DependencyAuditService
                     {
                         finding.Status = DependencyStatus.OkSystem;
                         finding.ResolvedPath = sysPath;
+                        finding.IsLocalFile = false;
+                        VerifyResolvedDllCompatibility(
+                            finding,
+                            edgeRefs.GetValueOrDefault(dllName) ?? new List<PeImportReference>(),
+                            targetArch,
+                            sysDir,
+                            winDir,
+                            pathDirs,
+                            appDir,
+                            appDirIsSystem,
+                            GetOrParsePe);
                         continue;
                     }
                 }
@@ -265,16 +314,43 @@ public sealed class DependencyAuditService
                 if (!appDirIsSystem && File.Exists(localPath))
                 {
                     AuditFoundDll(finding, localPath, targetArch, isLocal: true);
-                    if (finding.Status == DependencyStatus.OkLocal &&
-                        ShouldTraverseLocalDll(visitedDllFiles, localPath, edgeIsDelayLoad))
+                    if (finding.Status is DependencyStatus.OkLocal or DependencyStatus.OkSystem)
                     {
-                        // Recursively audit valid local DLL dependencies with the same
-                        // eager/delay-load propagation rule.
-                        PeImageInfo localPe = PeBinaryParser.Parse(localPath);
-                        if (localPe.IsValid)
+                        VerifyResolvedDllCompatibility(
+                            finding,
+                            edgeRefs.GetValueOrDefault(dllName) ?? new List<PeImportReference>(),
+                            targetArch,
+                            sysDir,
+                            winDir,
+                            pathDirs,
+                            appDir,
+                            appDirIsSystem,
+                            GetOrParsePe);
+
+                        if (finding.Status == DependencyStatus.OkLocal &&
+                            ShouldTraverseLocalDll(visitedDllFiles, localPath, edgeIsDelayLoad))
                         {
-                            result.LocalDependencyCount++;
-                            queue.Enqueue((localPath, localPe, edgeIsDelayLoad));
+                            // Recursively audit valid local DLL dependencies with the same
+                            // eager/delay-load propagation rule.
+                            PeImageInfo localPe = GetOrParsePe(localPath);
+                            if (localPe.IsValid)
+                            {
+                                result.LocalDependencyCount++;
+                                queue.Enqueue((localPath, localPe, edgeIsDelayLoad));
+                            }
+                        }
+                        else if (finding.Status == DependencyStatus.IncompatibleDll && finding.IsLocalFile)
+                        {
+                            // Dual-contamination: bad local shadows system; check if system/runtime is also bad/missing.
+                            EvaluateSystemFallbackForBadLocalDll(
+                                finding,
+                                edgeRefs.GetValueOrDefault(dllName) ?? new List<PeImportReference>(),
+                                targetArch,
+                                sysDir,
+                                winDir,
+                                pathDirs,
+                                appDirIsSystem,
+                                GetOrParsePe);
                         }
                     }
                     continue;
@@ -285,6 +361,19 @@ public sealed class DependencyAuditService
                 if (File.Exists(matchedSysPath))
                 {
                     AuditFoundDll(finding, matchedSysPath, targetArch, isLocal: false);
+                    if (finding.Status is DependencyStatus.OkLocal or DependencyStatus.OkSystem)
+                    {
+                        VerifyResolvedDllCompatibility(
+                            finding,
+                            edgeRefs.GetValueOrDefault(dllName) ?? new List<PeImportReference>(),
+                            targetArch,
+                            sysDir,
+                            winDir,
+                            pathDirs,
+                            appDir,
+                            appDirIsSystem,
+                            GetOrParsePe);
+                    }
                     continue;
                 }
 
@@ -293,6 +382,19 @@ public sealed class DependencyAuditService
                 if (File.Exists(rootWinPath))
                 {
                     AuditFoundDll(finding, rootWinPath, targetArch, isLocal: false);
+                    if (finding.Status is DependencyStatus.OkLocal or DependencyStatus.OkSystem)
+                    {
+                        VerifyResolvedDllCompatibility(
+                            finding,
+                            edgeRefs.GetValueOrDefault(dllName) ?? new List<PeImportReference>(),
+                            targetArch,
+                            sysDir,
+                            winDir,
+                            pathDirs,
+                            appDir,
+                            appDirIsSystem,
+                            GetOrParsePe);
+                    }
                     continue;
                 }
 
@@ -311,12 +413,97 @@ public sealed class DependencyAuditService
                 if (inPathFound != null)
                 {
                     AuditFoundDll(finding, inPathFound, targetArch, isLocal: false);
+                    if (finding.Status is DependencyStatus.OkLocal or DependencyStatus.OkSystem)
+                    {
+                        VerifyResolvedDllCompatibility(
+                            finding,
+                            edgeRefs.GetValueOrDefault(dllName) ?? new List<PeImportReference>(),
+                            targetArch,
+                            sysDir,
+                            winDir,
+                            pathDirs,
+                            appDir,
+                            appDirIsSystem,
+                            GetOrParsePe);
+                    }
                     continue;
                 }
 
                 // Not found anywhere -> Missing!
                 finding.Status = DependencyStatus.Missing;
                 finding.Runtime = RuntimeKnowledgeBase.Resolve(dllName, targetArch);
+            }
+        }
+
+        // Post-pass: verify exports for all resolved findings (covers refs accumulated after first resolution).
+        foreach (DependencyFinding finding in findingsMap.Values)
+        {
+            if (string.IsNullOrWhiteSpace(finding.ResolvedPath))
+            {
+                continue;
+            }
+
+            if (finding.Status is DependencyStatus.Missing
+                or DependencyStatus.CorruptedImage
+                or DependencyStatus.ArchitectureMismatch
+                or DependencyStatus.ApiSetUcrt
+                or DependencyStatus.ApiSetOs)
+            {
+                continue;
+            }
+
+            if (IsVirtualApiSet(finding.DllName))
+            {
+                continue;
+            }
+
+            var refs = edgeRefs.GetValueOrDefault(finding.DllName) ?? new List<PeImportReference>();
+            if (refs.Count == 0)
+            {
+                continue;
+            }
+
+            // If already flagged incompatible (e.g. local shadow), keep incompatibility but ensure dual-contamination evaluated.
+            if (finding.Status == DependencyStatus.IncompatibleDll)
+            {
+                if (finding.IsLocalFile && string.IsNullOrWhiteSpace(finding.ShadowedSystemPath) == false)
+                {
+                    // already handled; still ensure runtime repair flag if needed
+                    EvaluateSystemFallbackForBadLocalDll(
+                        finding,
+                        refs,
+                        targetArch,
+                        sysDir,
+                        winDir,
+                        pathDirs,
+                        appDirIsSystem,
+                        GetOrParsePe);
+                }
+                continue;
+            }
+
+            VerifyResolvedDllCompatibility(
+                finding,
+                refs,
+                targetArch,
+                sysDir,
+                winDir,
+                pathDirs,
+                appDir,
+                appDirIsSystem,
+                GetOrParsePe);
+
+            if (finding.Status == DependencyStatus.IncompatibleDll && finding.IsLocalFile)
+            {
+                EvaluateSystemFallbackForBadLocalDll(
+                    finding,
+                    refs,
+                    targetArch,
+                    sysDir,
+                    winDir,
+                    pathDirs,
+                    appDirIsSystem,
+                    GetOrParsePe);
             }
         }
 
@@ -636,4 +823,376 @@ public sealed class DependencyAuditService
             return OperationOutcome.Fail("Quarantine failed: " + ex.Message);
         }
     }
+
+    private void VerifyResolvedDllCompatibility(
+        DependencyFinding finding,
+        IReadOnlyList<PeImportReference> refs,
+        PeArchitecture expectedArch,
+        string sysDir,
+        string winDir,
+        string[] pathDirs,
+        string appDir,
+        bool appDirIsSystem,
+        Func<string, PeImageInfo> getOrParsePe)
+    {
+        if (refs.Count == 0 || string.IsNullOrWhiteSpace(finding.ResolvedPath))
+        {
+            return;
+        }
+
+        if (finding.Status is DependencyStatus.Missing
+            or DependencyStatus.CorruptedImage
+            or DependencyStatus.ArchitectureMismatch
+            or DependencyStatus.ApiSetUcrt
+            or DependencyStatus.ApiSetOs)
+        {
+            return;
+        }
+
+        if (!File.Exists(finding.ResolvedPath))
+        {
+            return;
+        }
+
+        PeImageInfo resolvedPe = getOrParsePe(finding.ResolvedPath);
+        if (!resolvedPe.IsValid || resolvedPe.Exports is not { IsValid: true } exportTable)
+        {
+            return;
+        }
+
+        var missing = new List<string>();
+        var seenMissing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (PeImportReference importRef in refs)
+        {
+            if (importRef.IsDelayLoad)
+            {
+                continue;
+            }
+
+            if (IsImportSatisfied(importRef, exportTable, out string? forwarderTarget))
+            {
+                if (!string.IsNullOrWhiteSpace(forwarderTarget))
+                {
+                    string? targetPath = ResolveForwarderTargetPath(
+                        forwarderTarget,
+                        finding.ResolvedPath!,
+                        expectedArch,
+                        sysDir,
+                        winDir,
+                        pathDirs,
+                        appDirIsSystem);
+
+                    if (!string.IsNullOrWhiteSpace(targetPath) && File.Exists(targetPath))
+                    {
+                        PeArchitecture targetArchFound = PeBinaryParser.ReadArchitecture(targetPath);
+                        if (targetArchFound == PeArchitecture.Unknown || targetArchFound != expectedArch)
+                        {
+                            string label = importRef.Symbol ?? ("#" + importRef.Ordinal?.ToString());
+                            if (seenMissing.Add("forwarder:" + label))
+                            {
+                                missing.Add(label + " -> " + forwarderTarget + " (arch/unreadable target)");
+                            }
+                            continue;
+                        }
+
+                        PeImageInfo targetPe = getOrParsePe(targetPath);
+                        if (!targetPe.IsValid || targetPe.Exports is not { IsValid: true } targetExports)
+                        {
+                            string label = importRef.Symbol ?? ("#" + importRef.Ordinal?.ToString());
+                            if (seenMissing.Add("forwarder:" + label))
+                            {
+                                missing.Add(label + " -> " + forwarderTarget + " (no exports)");
+                            }
+                            continue;
+                        }
+
+                        int dot = forwarderTarget.IndexOf('.');
+                        if (dot > 0 && dot < forwarderTarget.Length - 1)
+                        {
+                            string forwardedSymbol = forwarderTarget[(dot + 1)..];
+                            if (forwardedSymbol.StartsWith("#", StringComparison.Ordinal) &&
+                                int.TryParse(forwardedSymbol[1..], out int fOrd))
+                            {
+                                if (!targetExports.ExportedOrdinals.Contains(fOrd))
+                                {
+                                    string label = importRef.Symbol ?? ("#" + importRef.Ordinal?.ToString());
+                                    if (seenMissing.Add("forwarder:" + label))
+                                    {
+                                        missing.Add(label + " -> " + forwarderTarget);
+                                    }
+                                }
+                            }
+                            else
+                            {
+                                if (!targetExports.ExportedNames.Contains(forwardedSymbol) &&
+                                    !targetExports.ForwardedNames.ContainsKey(forwardedSymbol))
+                                {
+                                    string label = importRef.Symbol ?? ("#" + importRef.Ordinal?.ToString());
+                                    if (seenMissing.Add("forwarder:" + label))
+                                    {
+                                        missing.Add(label + " -> " + forwarderTarget);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        string label = importRef.Symbol ?? ("#" + importRef.Ordinal?.ToString());
+                        if (seenMissing.Add("forwarder-missing:" + label))
+                        {
+                            missing.Add(label + " -> " + forwarderTarget + " (target not found)");
+                        }
+                    }
+                }
+
+                continue;
+            }
+
+            // Conservative fallback: avoid false positives on resolved system/runtime modules
+            // when ordinal export parsing is ambiguous. Local DLLs remain strictly verified.
+            if (finding.IsLocalFile == false && importRef.IsOrdinal)
+            {
+                continue;
+            }
+
+            string missingLabel = importRef.IsOrdinal
+                ? "#" + importRef.Ordinal
+                : (importRef.Symbol ?? "(unknown symbol)");
+
+            if (seenMissing.Add(missingLabel))
+            {
+                missing.Add(missingLabel);
+            }
+        }
+
+        if (missing.Count == 0)
+        {
+            return;
+        }
+
+        finding.Status = DependencyStatus.IncompatibleDll;
+        finding.FoundArchitecture = resolvedPe.Architecture;
+        finding.MissingExports.Clear();
+        finding.MissingExports.AddRange(missing.Take(32));
+        finding.Runtime ??= RuntimeKnowledgeBase.Resolve(finding.DllName, expectedArch);
+
+        if (finding.IsLocalFile)
+        {
+            string sysPath = Path.Combine(sysDir, finding.DllName);
+            if (File.Exists(sysPath) && !string.Equals(sysPath, finding.ResolvedPath, StringComparison.OrdinalIgnoreCase))
+            {
+                finding.ShadowedSystemPath = sysPath;
+            }
+            else
+            {
+                string winPath = Path.Combine(winDir, finding.DllName);
+                if (File.Exists(winPath) && !string.Equals(winPath, finding.ResolvedPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    finding.ShadowedSystemPath = winPath;
+                }
+            }
+        }
+    }
+
+    private void EvaluateSystemFallbackForBadLocalDll(
+        DependencyFinding finding,
+        IReadOnlyList<PeImportReference> refs,
+        PeArchitecture expectedArch,
+        string sysDir,
+        string winDir,
+        string[] pathDirs,
+        bool appDirIsSystem,
+        Func<string, PeImageInfo> getOrParsePe)
+    {
+        if (!finding.IsLocalFile || finding.Status != DependencyStatus.IncompatibleDll)
+        {
+            return;
+        }
+
+        string? candidate = null;
+        string sysPath = Path.Combine(sysDir, finding.DllName);
+        if (File.Exists(sysPath) && !string.Equals(sysPath, finding.ResolvedPath, StringComparison.OrdinalIgnoreCase))
+        {
+            candidate = sysPath;
+        }
+        else
+        {
+            string rootWinPath = Path.Combine(winDir, finding.DllName);
+            if (File.Exists(rootWinPath) && !string.Equals(rootWinPath, finding.ResolvedPath, StringComparison.OrdinalIgnoreCase))
+            {
+                candidate = rootWinPath;
+            }
+            else
+            {
+                foreach (string p in pathDirs)
+                {
+                    string c = Path.Combine(p, finding.DllName);
+                    if (File.Exists(c) && !string.Equals(c, finding.ResolvedPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        candidate = c;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (candidate is null)
+        {
+            finding.AlsoNeedsRuntimeRepair = RuntimeKnowledgeBase.Resolve(finding.DllName, expectedArch) is not null;
+            return;
+        }
+
+        finding.ShadowedSystemPath ??= candidate;
+
+        PeArchitecture arch = PeBinaryParser.ReadArchitecture(candidate);
+        if (arch == PeArchitecture.Unknown || arch != expectedArch)
+        {
+            finding.AlsoNeedsRuntimeRepair = true;
+            return;
+        }
+
+        PeImageInfo pe = getOrParsePe(candidate);
+        if (!pe.IsValid || pe.Exports is not { IsValid: true } exports)
+        {
+            finding.AlsoNeedsRuntimeRepair = true;
+            return;
+        }
+
+        foreach (PeImportReference importRef in refs)
+        {
+            if (importRef.IsDelayLoad)
+            {
+                continue;
+            }
+
+            if (!IsImportSatisfied(importRef, exports, out _))
+            {
+                finding.AlsoNeedsRuntimeRepair = true;
+                return;
+            }
+        }
+
+        finding.AlsoNeedsRuntimeRepair = false;
+    }
+
+    private static bool IsImportSatisfied(PeImportReference importRef, PeExportTable exports, out string? forwarderTarget)
+    {
+        forwarderTarget = null;
+
+        if (importRef.IsOrdinal)
+        {
+            int ordinal = importRef.Ordinal ?? -1;
+            if (!exports.ExportedOrdinals.Contains(ordinal))
+            {
+                return false;
+            }
+
+            exports.ForwardedOrdinals.TryGetValue(ordinal, out forwarderTarget);
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(importRef.Symbol))
+        {
+            return false;
+        }
+
+        if (exports.ExportedNames.Contains(importRef.Symbol))
+        {
+            exports.ForwardedNames.TryGetValue(importRef.Symbol, out forwarderTarget);
+            return true;
+        }
+
+        // Case-insensitive fallback for robustness (some import tables/export naming differ in case).
+        string? matched = exports.ExportedNames.FirstOrDefault(n => string.Equals(n, importRef.Symbol, StringComparison.OrdinalIgnoreCase));
+        if (matched is not null)
+        {
+            if (exports.ForwardedNames.TryGetValue(matched, out forwarderTarget))
+            {
+                // keep target
+            }
+            else
+            {
+                exports.ForwardedNames.TryGetValue(importRef.Symbol, out forwarderTarget);
+            }
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string? ResolveForwarderTargetPath(
+        string forwarderTarget,
+        string currentDllPath,
+        PeArchitecture expectedArch,
+        string sysDir,
+        string winDir,
+        string[] pathDirs,
+        bool appDirIsSystem)
+    {
+        int dot = forwarderTarget.IndexOf('.');
+        if (dot <= 0)
+        {
+            return null;
+        }
+
+        string module = forwarderTarget[..dot].Trim();
+        if (string.IsNullOrWhiteSpace(module))
+        {
+            return null;
+        }
+
+        if (!module.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+        {
+            module += ".dll";
+        }
+
+        string currentDir = Path.GetDirectoryName(currentDllPath) ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(currentDir))
+        {
+            string sameDir = Path.Combine(currentDir, module);
+            if (File.Exists(sameDir))
+            {
+                return sameDir;
+            }
+        }
+
+        string sysCandidate = Path.Combine(sysDir, module);
+        if (File.Exists(sysCandidate))
+        {
+            return sysCandidate;
+        }
+
+        string winCandidate = Path.Combine(winDir, module);
+        if (File.Exists(winCandidate))
+        {
+            return winCandidate;
+        }
+
+        foreach (string p in pathDirs)
+        {
+            string c = Path.Combine(p, module);
+            if (File.Exists(c))
+            {
+                return c;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? ReadFileVersionSafe(string path)
+    {
+        try
+        {
+            var info = FileVersionInfo.GetVersionInfo(path);
+            return info.FileVersion ?? info.ProductVersion;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
 }
