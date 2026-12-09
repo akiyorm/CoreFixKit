@@ -1035,8 +1035,18 @@
                                                 <TextBlock Text="{Binding PrivilegeText}"
                                                            Margin="0,4,0,0"
                                                            FontSize="9.5"
-                                                           FontFamily="Cascadia Mono, Consolas"
-                                                           Foreground="{StaticResource AccentEmeraldBrush}" />
+                                                           FontFamily="Cascadia Mono, Consolas">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{StaticResource AmberTextBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsAdmin}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{StaticResource EmeraldTextBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
                                             </StackPanel>
                                              <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,0,0">
                                                 <Button Content="Elevate"
@@ -1284,7 +1294,7 @@
                                             </StackPanel>
                                             <TextBlock Text="{Binding BaseVersion, StringFormat='Version {0}'}" Margin="0,9,0,0" FontSize="13" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
                                             <TextBlock Text="{Binding UpdateStatusText}" Margin="0,3,0,0" FontSize="10.5" Foreground="{StaticResource AccentBlueBrush}" TextWrapping="Wrap" />
-                                            <TextBlock Text="CoreFixKit checks GitHub Releases for new versions by akiyorm." Margin="0,5,0,0" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" />
+                                            <TextBlock Text="CoreFixKit checks GitHub Releases for new versions. by akiyorm" Margin="0,5,0,0" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0">
                                             <Button x:Name="UpdateCheckButton" Style="{StaticResource GhostButton}" Height="32" Padding="12,0" IsEnabled="{Binding IsUpdateIdle}" Click="CheckUpdates_Click">
