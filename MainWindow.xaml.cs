@@ -607,7 +607,7 @@ public partial class MainWindow : Window
         }
 
         _userModeBannerTimer ??= new DispatcherTimer(DispatcherPriority.Background);
-        _userModeBannerTimer.Interval = TimeSpan.FromSeconds(7);
+        _userModeBannerTimer.Interval = TimeSpan.FromSeconds(5);
         _userModeBannerTimer.Tick -= UserModeBannerTimer_Tick;
         _userModeBannerTimer.Tick += UserModeBannerTimer_Tick;
         _userModeBannerTimer.Start();
@@ -679,12 +679,12 @@ public partial class MainWindow : Window
 
         UserModeBannerSlide.BeginAnimation(
             TranslateTransform.YProperty,
-            new DoubleAnimation(UserModeBannerSlide.Y, -64, TimeSpan.FromMilliseconds(170))
+            new DoubleAnimation(UserModeBannerSlide.Y, -64, TimeSpan.FromMilliseconds(110))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
             });
 
-        var fade = new DoubleAnimation(UserModeBanner.Opacity, 0, TimeSpan.FromMilliseconds(150));
+        var fade = new DoubleAnimation(UserModeBanner.Opacity, 0, TimeSpan.FromMilliseconds(100));
         fade.Completed += (_, _) =>
         {
             if (!_userModeBannerShown)
@@ -2008,8 +2008,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        CoreIdleHero.Visibility = Visibility.Collapsed;
-        CoreResultsScroll.Visibility = Visibility.Visible;
+        await TransitionToCoreResultsAsync();
         CoreStatusText.Text = "Parsing PE headers and walking imports...";
         CoreArchText.Text = "Scanning...";
         CoreTargetPath.Text = path;
@@ -2070,9 +2069,210 @@ public partial class MainWindow : Window
         CoreFindings.ItemsSource = null;
         CoreRuntimeList.ItemsSource = null;
         CoreLaunchCard.Visibility = Visibility.Collapsed;
-        CoreIdleHero.Visibility = Visibility.Visible;
-        CoreResultsScroll.Visibility = Visibility.Collapsed;
-        await Task.CompletedTask;
+        await TransitionToCoreIdleAsync();
+    }
+
+    // ------------------------------------------------------------------ core view transitions
+
+    private bool _coreViewBusy;
+
+    /// <summary>
+    /// Melts the idle hero away (rise + shrink + fade) and lets the results
+    /// view float up into place. A rescan while results are already shown
+    /// performs a soft opacity dip instead.
+    /// </summary>
+    private async Task TransitionToCoreResultsAsync()
+    {
+        if (_coreViewBusy)
+        {
+            // Another transition is mid-flight; snap to the final state.
+            ResetCoreHeroTransforms();
+            CoreIdleHero.Visibility = Visibility.Collapsed;
+            ResetCoreResultsTransforms();
+            CoreResultsScroll.Visibility = Visibility.Visible;
+            return;
+        }
+
+        _coreViewBusy = true;
+        try
+        {
+            if (CoreIdleHero.Visibility != Visibility.Visible)
+            {
+                // Already in results view: signal the rescan with a gentle dip.
+                var dip = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(300) };
+                dip.KeyFrames.Add(new EasingDoubleKeyFrame(0.55, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(130)))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                });
+                dip.KeyFrames.Add(new EasingDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(300)))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                });
+                CoreResultsScroll.BeginAnimation(UIElement.OpacityProperty, dip, HandoffBehavior.SnapshotAndReplace);
+                return;
+            }
+
+            var heroGone = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var heroFade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(240))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
+                FillBehavior = FillBehavior.HoldEnd
+            };
+            heroFade.Completed += (_, _) => heroGone.TrySetResult(null);
+
+            var heroRise = new DoubleAnimation(0, -30, TimeSpan.FromMilliseconds(240))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
+                FillBehavior = FillBehavior.HoldEnd
+            };
+
+            var heroShrink = new DoubleAnimation(1, 0.96, TimeSpan.FromMilliseconds(240))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
+                FillBehavior = FillBehavior.HoldEnd
+            };
+
+            CoreIdleHero.BeginAnimation(UIElement.OpacityProperty, heroFade, HandoffBehavior.SnapshotAndReplace);
+            CoreIdleHeroSlide.BeginAnimation(TranslateTransform.YProperty, heroRise, HandoffBehavior.SnapshotAndReplace);
+            CoreIdleHeroScale.BeginAnimation(ScaleTransform.ScaleXProperty, heroShrink, HandoffBehavior.SnapshotAndReplace);
+            CoreIdleHeroScale.BeginAnimation(ScaleTransform.ScaleYProperty, heroShrink, HandoffBehavior.SnapshotAndReplace);
+
+            await heroGone.Task;
+
+            CoreIdleHero.Visibility = Visibility.Collapsed;
+            ResetCoreHeroTransforms();
+
+            CoreResultsScroll.Visibility = Visibility.Visible;
+            CoreResultsScroll.Opacity = 0;
+            CoreResultsSlide.Y = 22;
+
+            var resultsFade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(320))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.HoldEnd
+            };
+            resultsFade.Completed += (_, _) =>
+            {
+                CoreResultsScroll.BeginAnimation(UIElement.OpacityProperty, null);
+                CoreResultsScroll.Opacity = 1;
+            };
+
+            var resultsRise = new DoubleAnimation(22, 0, TimeSpan.FromMilliseconds(380))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.HoldEnd
+            };
+            resultsRise.Completed += (_, _) =>
+            {
+                CoreResultsSlide.BeginAnimation(TranslateTransform.YProperty, null);
+                CoreResultsSlide.Y = 0;
+            };
+
+            CoreResultsScroll.BeginAnimation(UIElement.OpacityProperty, resultsFade, HandoffBehavior.SnapshotAndReplace);
+            CoreResultsSlide.BeginAnimation(TranslateTransform.YProperty, resultsRise, HandoffBehavior.SnapshotAndReplace);
+        }
+        finally
+        {
+            _coreViewBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// Reverse of <see cref="TransitionToCoreResultsAsync"/>: the results view
+    /// sinks away and the idle hero floats back down.
+    /// </summary>
+    private async Task TransitionToCoreIdleAsync()
+    {
+        if (_coreViewBusy)
+        {
+            CoreResultsScroll.Visibility = Visibility.Collapsed;
+            ResetCoreResultsTransforms();
+            ResetCoreHeroTransforms();
+            CoreIdleHero.Visibility = Visibility.Visible;
+            return;
+        }
+
+        _coreViewBusy = true;
+        try
+        {
+            if (CoreResultsScroll.Visibility == Visibility.Visible)
+            {
+                var resultsGone = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                var fade = new DoubleAnimation(CoreResultsScroll.Opacity, 0, TimeSpan.FromMilliseconds(200))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
+                    FillBehavior = FillBehavior.HoldEnd
+                };
+                fade.Completed += (_, _) => resultsGone.TrySetResult(null);
+
+                var sink = new DoubleAnimation(CoreResultsSlide.Y, 16, TimeSpan.FromMilliseconds(200))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
+                    FillBehavior = FillBehavior.HoldEnd
+                };
+
+                CoreResultsScroll.BeginAnimation(UIElement.OpacityProperty, fade, HandoffBehavior.SnapshotAndReplace);
+                CoreResultsSlide.BeginAnimation(TranslateTransform.YProperty, sink, HandoffBehavior.SnapshotAndReplace);
+
+                await resultsGone.Task;
+
+                CoreResultsScroll.Visibility = Visibility.Collapsed;
+                ResetCoreResultsTransforms();
+            }
+
+            CoreIdleHero.Visibility = Visibility.Visible;
+            ResetCoreHeroTransforms();
+
+            var heroFade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(300))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.HoldEnd
+            };
+
+            var heroDrop = new DoubleAnimation(-22, 0, TimeSpan.FromMilliseconds(380))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.HoldEnd
+            };
+
+            var heroGrow = new DoubleAnimation(0.985, 1, TimeSpan.FromMilliseconds(380))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.HoldEnd
+            };
+            heroGrow.Completed += (_, _) => ResetCoreHeroTransforms();
+
+            CoreIdleHero.BeginAnimation(UIElement.OpacityProperty, heroFade, HandoffBehavior.SnapshotAndReplace);
+            CoreIdleHeroSlide.BeginAnimation(TranslateTransform.YProperty, heroDrop, HandoffBehavior.SnapshotAndReplace);
+            CoreIdleHeroScale.BeginAnimation(ScaleTransform.ScaleXProperty, heroGrow, HandoffBehavior.SnapshotAndReplace);
+            CoreIdleHeroScale.BeginAnimation(ScaleTransform.ScaleYProperty, heroGrow, HandoffBehavior.SnapshotAndReplace);
+        }
+        finally
+        {
+            _coreViewBusy = false;
+        }
+    }
+
+    private void ResetCoreHeroTransforms()
+    {
+        CoreIdleHero.BeginAnimation(UIElement.OpacityProperty, null);
+        CoreIdleHero.Opacity = 1;
+        CoreIdleHeroSlide.BeginAnimation(TranslateTransform.YProperty, null);
+        CoreIdleHeroSlide.Y = 0;
+        CoreIdleHeroScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        CoreIdleHeroScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        CoreIdleHeroScale.ScaleX = 1;
+        CoreIdleHeroScale.ScaleY = 1;
+    }
+
+    private void ResetCoreResultsTransforms()
+    {
+        CoreResultsScroll.BeginAnimation(UIElement.OpacityProperty, null);
+        CoreResultsScroll.Opacity = 1;
+        CoreResultsSlide.BeginAnimation(TranslateTransform.YProperty, null);
+        CoreResultsSlide.Y = 0;
     }
 
     private async void CoreLaunch_Click(object sender, RoutedEventArgs e)

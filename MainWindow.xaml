@@ -1132,7 +1132,13 @@
 
                     <!-- PAGE 5: COREFIXLIB -->
                     <Grid x:Name="PageCoreFix" Visibility="Collapsed">
-                        <Grid x:Name="CoreIdleHero">
+                        <Grid x:Name="CoreIdleHero" RenderTransformOrigin="0.5,0.5">
+                            <Grid.RenderTransform>
+                                <TransformGroup>
+                                    <ScaleTransform x:Name="CoreIdleHeroScale" ScaleX="1" ScaleY="1" />
+                                    <TranslateTransform x:Name="CoreIdleHeroSlide" Y="0" />
+                                </TransformGroup>
+                            </Grid.RenderTransform>
                             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="18,0">
                                 <Grid Width="178" Height="178" HorizontalAlignment="Center">
                                     <Ellipse x:Name="CoreRadarOuter" Width="176" Height="176" Stroke="{StaticResource AccentBlueBrush}" StrokeThickness="1.2" StrokeDashArray="18 8 4 8" Opacity="0.7" CacheMode="BitmapCache" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><RotateTransform x:Name="CoreRadarOuterRotate" Angle="0" /></Ellipse.RenderTransform></Ellipse>
@@ -1205,6 +1211,9 @@
                             </StackPanel>
                         </Grid>
                         <ScrollViewer x:Name="CoreResultsScroll" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="16,4,10,16">
+                            <ScrollViewer.RenderTransform>
+                                <TranslateTransform x:Name="CoreResultsSlide" Y="0" />
+                            </ScrollViewer.RenderTransform>
                             <StackPanel>
                                 <Grid Margin="0,0,0,8"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><Button Grid.Column="0" Content="←  New Scan" Style="{StaticResource LinkButton}" HorizontalAlignment="Left" Click="CoreReset_Click" /><Button Grid.Column="1" Content="Select .exe" Style="{StaticResource GhostButton}" Height="30" Padding="9,0" Click="CoreBrowseFile_Click" /><Button Grid.Column="2" Content="Select Folder" Style="{StaticResource GhostButton}" Height="30" Padding="9,0" Margin="6,0,0,0" Click="CoreBrowseFolder_Click" /></Grid>
                                 <Border Style="{StaticResource Card}" Padding="14">
