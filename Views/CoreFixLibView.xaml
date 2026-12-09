@@ -126,14 +126,18 @@
                                                             <StackPanel>
                                                                 <TextBlock Text="{Binding DllName}" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" Foreground="{StaticResource TextPrimaryBrush}" />
                                                                 <TextBlock Text="{Binding DetailText}" Margin="0,3,0,0" TextWrapping="Wrap" FontSize="9" Foreground="{StaticResource TextSecondaryBrush}" />
-                                                                <TextBlock Text="{Binding RemediationText}" Margin="0,3,0,0" TextWrapping="Wrap" FontSize="9" Foreground="{StaticResource AmberTextBrush}" Visibility="{Binding HasRuntime, Converter={StaticResource BoolToVis}}" />
+                                                                <TextBlock Text="{Binding RemediationText}" Margin="0,3,0,0" TextWrapping="Wrap" FontSize="10" Foreground="{StaticResource AmberTextBrush}" Visibility="{Binding HasRuntime, Converter={StaticResource BoolToVis}}" />
                                                             </StackPanel>
-                                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
-                                                                    <Border Background="Transparent" BorderBrush="{Binding StatusBrush}" BorderThickness="1" CornerRadius="6" Padding="6,2">
-                                                                    <TextBlock Text="{Binding StatusText}" FontSize="11.5" FontWeight="SemiBold" Foreground="{Binding StatusBrush}" />
+                                                            <Grid Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Top" HorizontalAlignment="Right">
+                                                                <Grid.RowDefinitions>
+                                                                    <RowDefinition Height="Auto" />
+                                                                    <RowDefinition Height="Auto" />
+                                                                </Grid.RowDefinitions>
+                                                                <Border Grid.Row="0" HorizontalAlignment="Right" VerticalAlignment="Top" Background="Transparent" BorderBrush="{Binding StatusBrush}" BorderThickness="1" CornerRadius="6" Padding="6,2">
+                                                                    <TextBlock Text="{Binding StatusText}" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="10.5" FontWeight="SemiBold" Foreground="{Binding StatusBrush}" />
                                                                 </Border>
-                                                                <Button Content="Quarantine" Style="{StaticResource LinkButton}" Margin="5,0,0,0" Tag="{Binding}" Click="CoreQuarantine_Click" Visibility="{Binding CanQuarantine, Converter={StaticResource BoolToVis}}" />
-                                                            </StackPanel>
+                                                                <Button Grid.Row="1" Content="Quarantine" Style="{StaticResource LinkButton}" Margin="0,8,0,0" HorizontalAlignment="Right" VerticalAlignment="Bottom" Tag="{Binding}" Click="CoreQuarantine_Click" Visibility="{Binding CanQuarantine, Converter={StaticResource BoolToVis}}" />
+                                                            </Grid>
                                                         </Grid>
                                                     </Border>
                                                 </DataTemplate>

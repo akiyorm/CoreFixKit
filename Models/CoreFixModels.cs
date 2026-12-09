@@ -133,7 +133,7 @@ public sealed class DependencyFinding
     {
         DependencyStatus.Missing => "MISSING",
         DependencyStatus.ArchitectureMismatch => "ARCH MISMATCH",
-        DependencyStatus.CorruptedImage => "CORRUPT IMAGE",
+        DependencyStatus.CorruptedImage => "CORRUPT FILE",
         DependencyStatus.ApiSetUcrt => "UCRT",
         DependencyStatus.ApiSetOs => "WINDOWS API SET",
         DependencyStatus.OkLocal => "LOCAL",

@@ -12,9 +12,9 @@
     <AssemblyName>CoreFixKit</AssemblyName>
     <RootNamespace>WhyCantIDelete</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.2.7.1-BETA</Version>
-    <AssemblyVersion>0.2.7.1</AssemblyVersion>
-    <FileVersion>0.2.7.1</FileVersion>
+    <Version>0.2.8-BETA</Version>
+    <AssemblyVersion>0.2.8</AssemblyVersion>
+    <FileVersion>0.2.8.0</FileVersion>
     <Product>CoreFixKit</Product>
     <Title>CoreFixKit</Title>
     <AssemblyTitle>CoreFixKit</AssemblyTitle>
@@ -28,6 +28,17 @@
     <!-- WPF requires DPI awareness in the manifest; the WinForms analyzer suggestion does not apply to this hybrid app. -->
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The test project lives inside this folder, so it must never be globbed into the WPF app. -->
+    <Compile Remove="WhyCantIDelete.Tests\**" />
+    <Page Remove="WhyCantIDelete.Tests\**" />
+    <None Remove="WhyCantIDelete.Tests\**" />
+    <ApplicationDefinition Remove="WhyCantIDelete.Tests\**" />
+
+    <!-- The permanent integration suite verifies the raw Win32 handle probes in Interop\NativeMethods.cs. -->
+    <InternalsVisibleTo Include="WhyCantIDelete.Tests" />
+  </ItemGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <DebugType>none</DebugType>
