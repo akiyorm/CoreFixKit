@@ -86,13 +86,6 @@ public sealed class LockedProcessInfo
     /// <summary>Source handle values captured by the NT kernel scanner. Used for targeted handle closing.</summary>
     public List<IntPtr> SourceHandles { get; } = new();
 
-    /// <summary>
-    /// Stable file identity (volume serial + file index) observed for each captured source handle.
-    /// A handle value alone can be closed and reused, so the closer must re-check this identity
-    /// instead of trusting path text. Keyed by <c>IntPtr.ToInt64()</c>.
-    /// </summary>
-    public Dictionary<long, FileHandleIdentity> SourceHandleIdentities { get; } = new();
-
     /// <summary>Human-readable handle evidence: handle value plus the granted access mask.</summary>
     public List<string> HandleDetails { get; } = new();
 

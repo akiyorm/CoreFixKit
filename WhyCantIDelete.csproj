@@ -12,9 +12,10 @@
     <AssemblyName>CoreFixKit</AssemblyName>
     <RootNamespace>WhyCantIDelete</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.0.0</Version>
-    <AssemblyVersion>1.0.0.0</AssemblyVersion>
-    <FileVersion>1.0.0.0</FileVersion>
+    <ApplicationIcon>Icon\Icon2.ico</ApplicationIcon>
+    <Version>0.3.5</Version>
+    <AssemblyVersion>0.3.5.0</AssemblyVersion>
+    <FileVersion>0.3.5</FileVersion>
     <Product>CoreFixKit</Product>
     <Title>CoreFixKit</Title>
     <AssemblyTitle>CoreFixKit</AssemblyTitle>
@@ -38,6 +39,11 @@
 
     <!-- The permanent integration suite verifies the raw Win32 handle probes in Interop\NativeMethods.cs. -->
     <InternalsVisibleTo Include="WhyCantIDelete.Tests" />
+
+    <!-- Brand artwork: the .ico is used for the exe/window, the PNGs are loaded at runtime. -->
+    <Resource Include="icon\Icon2.ico" />
+    <Resource Include="icon\PNG\Icon.png" />
+    <Resource Include="icon\PNG\tray-icon.png" />
   </ItemGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">

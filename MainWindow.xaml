@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="clr-namespace:WhyCantIDelete.Views"
         Title="CoreFixKit"
+        Icon="pack://application:,,,/icon/Icon2.ico"
         Width="460"
         Height="740"
         MinWidth="440"
@@ -150,7 +151,7 @@
                     <StackPanel Grid.Column="1" IsHitTestVisible="False" Margin="14,0,0,0" Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" MaxWidth="180" Text="{Binding PageTitle}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" x:Name="TitleText"/>
                         <Border Background="{StaticResource AccentBlueSoftBrush}" BorderBrush="#3338BDF8" BorderThickness="1" CornerRadius="8" Margin="8,0,0,0" Padding="7,1" ToolTip="Current CoreFixKit version (update channel)" VerticalAlignment="Center" x:Name="VersionBadge">
-                            <TextBlock FontSize="9" FontWeight="SemiBold" Foreground="{StaticResource BlueTextBrush}" Text="{Binding AppVersion, StringFormat='Version {0}'}" x:Name="VersionBadgeLabel"/>
+                            <TextBlock FontSize="9" FontWeight="SemiBold" Foreground="{StaticResource BlueTextBrush}" Text="{Binding AppVersion, StringFormat='v{0}'}" x:Name="VersionBadgeLabel"/>
                         </Border>
                     </StackPanel>
 

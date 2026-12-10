@@ -1,50 +1,51 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
-using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace WhyCantIDelete.Services;
 
 /// <summary>
-/// Notification-area presence for the crash sentinel. The icon is drawn at runtime so the
-/// project needs no embedded binary asset; the menu exposes the always-on toggles and Exit.
+/// Notification-area presence for the crash sentinel. The tray icon comes from
+/// icon/PNG/tray-icon.png and the menu uses the dark palette from Themes/Colors.xaml.
 /// </summary>
 public sealed class TrayService : IDisposable
 {
     private readonly NotifyIcon _icon;
     private readonly ToolStripMenuItem _watchingItem;
     private readonly ToolStripMenuItem _startupItem;
-    private readonly Icon _iconImage;
-    private readonly IntPtr _iconHandle;
 
     private bool _suppressEvents;
     private bool _disposed;
 
     public TrayService(bool watching, bool startWithWindows)
     {
-        _iconImage = CreateIcon(out _iconHandle);
-
         var menu = new ContextMenuStrip
         {
+            Renderer = new TrayMenuRenderer(),
             ShowImageMargin = false,
-            RenderMode = ToolStripRenderMode.System
+            ShowCheckMargin = true,
+            DropShadowEnabled = true,
+            BackColor = TrayMenuRenderer.Surface,
+            ForeColor = TrayMenuRenderer.TextPrimary,
+            Font = CreateMenuFont(9.75f, FontStyle.Regular),
+            Padding = new Padding(5, 6, 5, 6),
+            ImageScalingSize = new Size(18, 18)
         };
 
-        var openItem = new ToolStripMenuItem("Open CoreFixKit")
-        {
-            Font = new Font(menu.Font, FontStyle.Bold)
-        };
+        menu.HandleCreated += (_, _) => TrayMenuRenderer.ApplyRoundedRegion(menu);
+        menu.Opening += (_, _) => TrayMenuRenderer.ApplyRoundedRegion(menu);
+
+        var openItem = CreateItem("Open CoreFixKit", CreateMenuFont(9.75f, FontStyle.Bold));
         openItem.Click += (_, _) => OpenRequested?.Invoke();
 
-        var diaryItem = new ToolStripMenuItem("Crash diary");
+        var diaryItem = CreateItem("Crash diary");
         diaryItem.Click += (_, _) => DiaryRequested?.Invoke();
 
-        _watchingItem = new ToolStripMenuItem("Watch for crashes")
-        {
-            CheckOnClick = true,
-            Checked = watching
-        };
+        _watchingItem = CreateItem("Watch for crashes", checkOnClick: true, isChecked: watching);
         _watchingItem.CheckedChanged += (_, _) =>
         {
             if (!_suppressEvents)
@@ -53,11 +54,7 @@ public sealed class TrayService : IDisposable
             }
         };
 
-        _startupItem = new ToolStripMenuItem("Start with Windows")
-        {
-            CheckOnClick = true,
-            Checked = startWithWindows
-        };
+        _startupItem = CreateItem("Start with Windows", checkOnClick: true, isChecked: startWithWindows);
         _startupItem.CheckedChanged += (_, _) =>
         {
             if (!_suppressEvents)
@@ -66,7 +63,8 @@ public sealed class TrayService : IDisposable
             }
         };
 
-        var exitItem = new ToolStripMenuItem("Exit CoreFixKit");
+        var exitItem = CreateItem("Exit CoreFixKit");
+        exitItem.ForeColor = TrayMenuRenderer.RoseText;
         exitItem.Click += (_, _) => ExitRequested?.Invoke();
 
         menu.Items.Add(openItem);
@@ -79,7 +77,7 @@ public sealed class TrayService : IDisposable
 
         _icon = new NotifyIcon
         {
-            Icon = _iconImage,
+            Icon = CreateTrayIcon(),
             Text = "CoreFixKit — crash sentinel",
             Visible = true,
             ContextMenuStrip = menu
@@ -183,11 +181,41 @@ public sealed class TrayService : IDisposable
         {
             // Shutdown must never be blocked.
         }
+    }
 
-        if (_iconHandle != IntPtr.Zero)
+    private static ToolStripMenuItem CreateItem(
+        string text,
+        Font? font = null,
+        bool checkOnClick = false,
+        bool isChecked = false)
+    {
+        return new ToolStripMenuItem(text)
         {
-            DestroyIcon(_iconHandle);
+            Font = font,
+            ForeColor = TrayMenuRenderer.TextPrimary,
+            CheckOnClick = checkOnClick,
+            Checked = isChecked,
+            Padding = new Padding(4, 7, 10, 7),
+            Margin = new Padding(0, 1, 0, 1)
+        };
+    }
+
+    private static Font CreateMenuFont(float size, FontStyle style)
+    {
+        foreach (string name in new[] { "Segoe UI Variable Text", "Segoe UI" })
+        {
+            try
+            {
+                using var family = new FontFamily(name);
+                return new Font(family, size, style, GraphicsUnit.Point);
+            }
+            catch (ArgumentException)
+            {
+                // Family not installed; try the next one.
+            }
         }
+
+        return new Font(FontFamily.GenericSansSerif, size, style, GraphicsUnit.Point);
     }
 
     private void SetChecked(ToolStripMenuItem item, bool value)
@@ -218,16 +246,93 @@ public sealed class TrayService : IDisposable
         return value.Length <= max ? value : value.Substring(0, max - 1) + "…";
     }
 
-    /// <summary>Draws the 32 px tray icon: dark tile, cyan ring, rose fault dot.</summary>
-    private static Icon CreateIcon(out IntPtr handle)
+    /// <summary>Builds a multi-size icon from icon/PNG/tray-icon.png for the notification area.</summary>
+    private static Icon CreateTrayIcon()
+    {
+        int[] sizes = { 16, 20, 24, 32, 48 };
+
+        try
+        {
+            var uri = new Uri("pack://application:,,,/icon/PNG/tray-icon.png");
+            System.Windows.Resources.StreamResourceInfo? resource = System.Windows.Application.GetResourceStream(uri);
+            if (resource is null)
+            {
+                return CreateFallbackIcon();
+            }
+
+            using Stream stream = resource.Stream;
+            using var source = new Bitmap(stream);
+
+            var payloads = new List<byte[]>(sizes.Length);
+            foreach (int size in sizes)
+            {
+                payloads.Add(RenderPng(source, size));
+            }
+
+            using var buffer = new MemoryStream();
+            using (var writer = new BinaryWriter(buffer, System.Text.Encoding.UTF8, leaveOpen: true))
+            {
+                writer.Write((ushort)0);           // reserved
+                writer.Write((ushort)1);           // type: icon
+                writer.Write((ushort)sizes.Length);
+
+                int offset = 6 + (16 * sizes.Length);
+                for (int i = 0; i < sizes.Length; i++)
+                {
+                    byte dimension = sizes[i] >= 256 ? (byte)0 : (byte)sizes[i];
+                    writer.Write(dimension);       // width
+                    writer.Write(dimension);       // height
+                    writer.Write((byte)0);         // palette
+                    writer.Write((byte)0);         // reserved
+                    writer.Write((ushort)1);       // colour planes
+                    writer.Write((ushort)32);      // bits per pixel
+                    writer.Write((uint)payloads[i].Length);
+                    writer.Write((uint)offset);
+                    offset += payloads[i].Length;
+                }
+
+                foreach (byte[] payload in payloads)
+                {
+                    writer.Write(payload);
+                }
+            }
+
+            buffer.Position = 0;
+            using var icon = new Icon(buffer);
+            return (Icon)icon.Clone();
+        }
+        catch
+        {
+            return CreateFallbackIcon();
+        }
+    }
+
+    private static byte[] RenderPng(Image source, int size)
+    {
+        using var bitmap = new Bitmap(size, size);
+        using (Graphics graphics = Graphics.FromImage(bitmap))
+        {
+            graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+            graphics.DrawImage(source, 0, 0, size, size);
+        }
+
+        using var stream = new MemoryStream();
+        bitmap.Save(stream, ImageFormat.Png);
+        return stream.ToArray();
+    }
+
+    /// <summary>Drawn stand-in if the PNG resource cannot be read.</summary>
+    private static Icon CreateFallbackIcon()
     {
         using var bitmap = new Bitmap(32, 32);
         using (Graphics graphics = Graphics.FromImage(bitmap))
         {
-            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             graphics.Clear(Color.Transparent);
 
-            using var tile = new GraphicsPath();
+            using var tile = new System.Drawing.Drawing2D.GraphicsPath();
             const float radius = 8f;
             var bounds = new RectangleF(1, 1, 30, 30);
             tile.AddArc(bounds.Left, bounds.Top, radius, radius, 180, 90);
@@ -246,8 +351,17 @@ public sealed class TrayService : IDisposable
             graphics.FillEllipse(dot, 13f, 13f, 6f, 6f);
         }
 
-        handle = bitmap.GetHicon();
-        return Icon.FromHandle(handle);
+        // Copy to an icon that owns its handle so the bitmap can be freed.
+        IntPtr handle = bitmap.GetHicon();
+        try
+        {
+            using var temp = Icon.FromHandle(handle);
+            return (Icon)temp.Clone();
+        }
+        finally
+        {
+            DestroyIcon(handle);
+        }
     }
 
     [DllImport("user32.dll", SetLastError = true)]

@@ -1,0 +1,15 @@
+v0.3.5 (2026-12-10) - Minor UI, Branding & Tray Fixes
++ Added: Custom dark-themed tray menu renderer (TrayMenuRenderer) matching the app palette (#121826)
++ Added: Multi-resolution application icon embedded into the executable and main window
++ Added: Dynamic multi-size resampling for the system tray icon to improve DPI clarity
+---
+~ Changed: Updated application, assembly, file, and product versions
+~ Changed: Replaced legacy Windows system tray menu style with custom dark context menu
+~ Changed: Replaced procedurally drawn tray icon with asset-based (with fallback)
+~ Changed: Reorganized icon asset paths
+~ Fixed: Startup crash ("Unexpected error") caused by setting ContextMenuStrip.RenderMode directly to Custom
+~ Fixed: Missing tray icon assets crashing the app on launch by wrapping resource loading in a try block
+~ Fixed: BG1002 build errors by updating resource pack URIs and project paths
+---
+- Removed: "Version" label prefix from the top header badge
+- Removed: Direct RenderMode assignment on ContextMenuStrip in favor of assigning Renderer directly
