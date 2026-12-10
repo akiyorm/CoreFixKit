@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using WhyCantIDelete.Services.Localization;
 
 namespace WhyCantIDelete.Dialogs;
 
@@ -11,12 +12,12 @@ public partial class ExternalLinkPromptDialog : Window
     {
         InitializeComponent();
 
-        string name = string.IsNullOrWhiteSpace(pageName) ? "Official download page" : pageName.Trim();
+        string name = string.IsNullOrWhiteSpace(pageName) ? Loc.T("Official download page") : pageName.Trim();
         string safeUrl = url?.Trim() ?? string.Empty;
 
         PageNameText.Text = name;
         UrlText.Text = safeUrl;
-        InfoText.Text = "Continue to open this page in your default browser?";
+        InfoText.Text = Loc.T("Continue to open this page in your default browser?");
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)

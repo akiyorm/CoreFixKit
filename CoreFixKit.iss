@@ -1,12 +1,12 @@
 ﻿[Setup]
 AppName=CoreFixKit
-AppVersion=0.3.5
+AppVersion=0.3.6
 UninstallDisplayName=CoreFixKit
 AppPublisher=akiyorm
 DefaultDirName={autopf}\CoreFixKit
 DefaultGroupName=CoreFixKit
 OutputDir=bin\Release\installer
-OutputBaseFilename=CoreFixKit_v0.3.5-setup
+OutputBaseFilename=CoreFixKit_v0.3.6-setup
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible

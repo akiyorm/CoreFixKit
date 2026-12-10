@@ -1,6 +1,7 @@
 ﻿using System.Net.Http;
 using System.Reflection;
 using System.Text.Json;
+using WhyCantIDelete.Services.Localization;
 
 namespace WhyCantIDelete.Services;
 
@@ -25,14 +26,14 @@ public sealed class UpdateCheckResult
 }
 
 /// <summary>
-/// GitHub Releases update channel. The endpoint is intentionally a placeholder until a real
-/// repository is configured; while it still contains <c>OWNER</c> the service reports a clean
-/// "endpoint ready" state without touching the network.
+/// GitHub Releases update channel for the published CoreFixKit repository. A check reads the
+/// latest release; a network or parsing failure is reported as its own outcome and never
+/// disturbs the rest of the application.
 /// </summary>
 public sealed class UpdateService
 {
     private const string GitHubReleasesApiUrl =
-        "https://api.github.com/repos/OWNER/CoreFixKit/releases/latest";
+        "https://api.github.com/repos/akiyorm/CoreFixKit/releases/latest";
 
     private static readonly HttpClient Client = CreateClient();
 
@@ -41,18 +42,6 @@ public sealed class UpdateService
     public async Task<UpdateCheckResult> CheckAsync(CancellationToken cancellationToken = default)
     {
         string current = CurrentVersion;
-
-        if (GitHubReleasesApiUrl.Contains("OWNER", StringComparison.OrdinalIgnoreCase))
-        {
-            return new UpdateCheckResult
-            {
-                Configured = false,
-                UpdateAvailable = false,
-                CurrentVersion = current,
-                LatestVersion = current,
-                Summary = "Update status unknown: the GitHub release endpoint is not configured."
-            };
-        }
 
         try
         {
@@ -67,7 +56,7 @@ public sealed class UpdateService
                     Configured = true,
                     CurrentVersion = current,
                     LatestVersion = current,
-                    Summary = $"Update check failed (HTTP {(int)response.StatusCode}). Try again later."
+                    Summary = Loc.Format("Update check failed (HTTP {0}). Try again later.", (int)response.StatusCode)
                 };
             }
 
@@ -105,10 +94,10 @@ public sealed class UpdateService
                 ReleaseUrl = string.IsNullOrWhiteSpace(releaseUrl) ? null : releaseUrl,
                 Notes = string.IsNullOrWhiteSpace(notes) ? null : notes,
                 Summary = comparison is null
-                    ? "Update status unknown: a release version could not be compared."
+                    ? Loc.T("Update status unknown: a release version could not be compared.")
                     : newer
-                    ? $"Update available: v{latest} — current v{current}"
-                    : $"Up to date (v{current})"
+                    ? Loc.Format("Update available: v{0} — current v{1}", latest, current)
+                    : Loc.Format("Up to date (v{0})", current)
             };
         }
         catch (OperationCanceledException)
@@ -122,7 +111,7 @@ public sealed class UpdateService
                 Configured = true,
                 CurrentVersion = current,
                 LatestVersion = current,
-                Summary = "Update check failed: " + ex.Message
+                Summary = Loc.T("Update check failed: ") + ex.Message
             };
         }
     }

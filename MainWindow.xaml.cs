@@ -16,6 +16,7 @@ using WhyCantIDelete.Models.CoreFix;
 using WhyCantIDelete.Services;
 using WhyCantIDelete.Services.CoreFix;
 using WhyCantIDelete.ViewModels;
+using WhyCantIDelete.Services.Localization;
 
 namespace WhyCantIDelete;
 
@@ -61,7 +62,7 @@ public partial class MainWindow : Window
         _viewModel = new MainViewModel(_settings);
         DataContext = _viewModel;
         _settings.SaveFailed += message => Dispatcher.BeginInvoke(new Action(() =>
-            ShowToast("Preference changed for this session, but could not be saved: " + message, StatusKind.Warning)));
+            ShowToast(Loc.T("Preference changed for this session, but could not be saved: ") + message, StatusKind.Warning)));
 
         DeleteFixPageView.Visibility = Visibility.Collapsed;
         CoreFixLibPageView.Visibility = Visibility.Visible;
@@ -218,7 +219,7 @@ public partial class MainWindow : Window
                 CrashFixPageView.RefreshDiary();
 
                 string title = string.IsNullOrWhiteSpace(result.ApplicationName)
-                    ? "Crash detected"
+                    ? Loc.T("Crash detected")
                     : result.ApplicationName + " crashed";
 
                 _tray?.ShowCrashNotification(title, result.ExceptionCodeText + "  ·  " + result.FaultingModuleText);
@@ -418,7 +419,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            _viewModel.StatusText = "Ready. Choose a file or folder to inspect.";
+            _viewModel.StatusText = Loc.T("Ready. Choose a file or folder to inspect.");
         }
 
         _ = RunWatchlistStartupCheckAsync();
@@ -435,8 +436,8 @@ public partial class MainWindow : Window
             {
                 _trayHintShown = true;
                 _tray?.ShowHint(
-                    "CoreFixKit is still running",
-                    "Crash watching continues in the tray. Right-click the tray icon to exit.");
+                    Loc.T("CoreFixKit is still running"),
+                    Loc.T("Crash watching continues in the tray. Right-click the tray icon to exit."));
             }
 
             return;
@@ -586,7 +587,7 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 if (itemCount > 1)
                 {
-                    ShowToast("Multiple clipboard items found; inspecting the first one.", StatusKind.Warning);
+                    ShowToast(Loc.T("Multiple clipboard items found; inspecting the first one."), StatusKind.Warning);
                 }
 
                 _ = RouteDroppedPathAsync(clipboardPath);
@@ -594,7 +595,7 @@ public partial class MainWindow : Window
             else
             {
                 e.Handled = true;
-                ShowToast("Clipboard does not contain a valid file or folder path.", StatusKind.Warning);
+                ShowToast(Loc.T("Clipboard does not contain a valid file or folder path."), StatusKind.Warning);
             }
         }
     }
@@ -1054,18 +1055,18 @@ public partial class MainWindow : Window
         }
         else if (_viewModel.CurrentPage == AppPage.CrashFix)
         {
-            DropOverlayHeadline.Text = "Drop to analyze the crash";
+            DropOverlayHeadline.Text = Loc.T("Drop to analyze the crash");
             DropOverlaySubtitle.Text = ".wer report or .dmp minidump";
         }
         else if (_viewModel.IsSettingsPage || _viewModel.CurrentPage == AppPage.Updates)
         {
-            DropOverlayHeadline.Text = "Drop .exe to diagnose or file to unlock";
+            DropOverlayHeadline.Text = Loc.T("Drop .exe to diagnose or file to unlock");
             DropOverlaySubtitle.Text = "Automatically routes to CoreFixLib or DeleteFix";
         }
         else
         {
-            DropOverlayHeadline.Text = "Drop to inspect locks";
-            DropOverlaySubtitle.Text = "File or folder";
+            DropOverlayHeadline.Text = Loc.T("Drop to inspect locks");
+            DropOverlaySubtitle.Text = Loc.T("File or folder");
         }
     }
 
@@ -1330,7 +1331,7 @@ public partial class MainWindow : Window
 
         if (dropped.Length > 1)
         {
-            ShowToast("Multiple items were dropped; inspecting the first one.", StatusKind.Warning);
+            ShowToast(Loc.T("Multiple items were dropped; inspecting the first one."), StatusKind.Warning);
         }
 
         // Every page shares one smart router, matching the elevated WM_DROPFILES path.
@@ -1368,24 +1369,23 @@ public partial class MainWindow : Window
         PrivilegeManager.EnsureDebugPrivilege();
 
         bool admin = ProcessInspector.IsAdministrator;
-        bool debugEnabled = PrivilegeManager.DebugPrivilegeEnabled;
 
         _viewModel.IsAdmin = admin;
         _viewModel.PrivilegeText = admin
-            ? (debugEnabled ? "Administrator · SeDebugPrivilege" : "Administrator")
-            : "Standard User";
+            ? Loc.T("Running as administrator")
+            : Loc.T("Running as standard user");
 
         _viewModel.PrivilegeDetailText = admin
-            ? "Protected processes, services and reboot deletion are available."
-            : "Restart to unlock protected processes and services.";
+            ? Loc.T("Protected processes, services and reboot deletion are available.")
+            : Loc.T("Restart to unlock protected processes and services.");
 
         AdminPillButton.Foreground = (Brush)FindResource(admin ? "EmeraldTextBrush" : "AmberTextBrush");
         AdminPillButton.Background = HexBrush(admin ? "#0F2A22" : "#2A2313");
         AdminPillButton.BorderBrush = HexBrush(admin ? "#1F5A47" : "#5C4A22");
         AdminPillButton.BorderThickness = new Thickness(1);
         AdminPillButton.ToolTip = admin
-            ? "Running with Administrator rights. SeDebugPrivilege: " + PrivilegeManager.StatusText
-            : "Standard user. Click to restart with Administrator rights.";
+            ? Loc.T("Administrator rights are active.")
+            : Loc.T("Standard user. Click to restart with Administrator rights.");
 
         DeleteFixPageView.SetElevationIndicator(admin);
     }
@@ -1423,7 +1423,7 @@ public partial class MainWindow : Window
     {
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
-            Title = "Save the CoreFixKit support bundle",
+            Title = Loc.T("Save the CoreFixKit support bundle"),
             Filter = "Zip archive (*.zip)|*.zip",
             DefaultExt = ".zip",
             AddExtension = true,
@@ -1448,7 +1448,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ShowToast("Support bundle failed: " + ex.Message, StatusKind.Error);
+            ShowToast(Loc.T("Support bundle failed: ") + ex.Message, StatusKind.Error);
         }
     }
 
@@ -1515,7 +1515,7 @@ public partial class MainWindow : Window
             }
             else
             {
-                ShowToast("Watchlist: " + result.NotificationText, StatusKind.Warning);
+                ShowToast(Loc.T("Watchlist: ") + result.NotificationText, StatusKind.Warning);
             }
 
             CoreFixLibPageView.RefreshWatchlist();
@@ -1530,7 +1530,7 @@ public partial class MainWindow : Window
     {
         if (_viewModel.IsAdmin)
         {
-            ShowToast("Already running with Administrator rights.", StatusKind.Success);
+            ShowToast(Loc.T("Already running with Administrator rights."), StatusKind.Success);
             return;
         }
 
@@ -1538,6 +1538,32 @@ public partial class MainWindow : Window
     }
 
     private void Elevate_Click(object sender, RoutedEventArgs e) => Elevate();
+
+    /// <summary>Restarts CoreFixKit in place so a saved language change takes effect.</summary>
+    private void LanguageRestart_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = AppInfo.ExecutablePath,
+                UseShellExecute = true
+            };
+
+            if (!string.IsNullOrWhiteSpace(_viewModel.TargetPath))
+            {
+                startInfo.Arguments = $"\"{_viewModel.TargetPath}\"";
+            }
+
+            Process.Start(startInfo);
+            AllowExitForRelaunch();
+            Application.Current.Shutdown();
+        }
+        catch (Exception ex)
+        {
+            ShowToast(Loc.T("Restart failed: ") + ex.Message, StatusKind.Error);
+        }
+    }
 
     private void Elevate()
     {
@@ -1566,7 +1592,7 @@ public partial class MainWindow : Window
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == NativeMethods.ERROR_CANCELLED)
         {
-            ShowToast("Administrator elevation was cancelled.", StatusKind.Warning);
+            ShowToast(Loc.T("Administrator elevation was cancelled."), StatusKind.Warning);
         }
         catch (Exception ex)
         {

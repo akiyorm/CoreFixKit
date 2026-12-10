@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using WhyCantIDelete.Services.Localization;
 
 namespace WhyCantIDelete.Dialogs;
 
@@ -17,7 +18,7 @@ public partial class ElevationPromptDialog : Window
 
         ComponentText.Text = component;
         MessageText.Text = component + " has to be installed by an elevated process.\n\n" +
-                           "Restart CoreFixKit as Administrator to continue with the current target.";
+                           Loc.T("Restart CoreFixKit as Administrator to continue with the current target.");
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)

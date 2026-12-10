@@ -11,6 +11,7 @@ using WhyCantIDelete.Models.CoreFix;
 using WhyCantIDelete.Services;
 using WhyCantIDelete.Services.CoreFix;
 using WhyCantIDelete.ViewModels;
+using WhyCantIDelete.Services.Localization;
 
 namespace WhyCantIDelete.Views;
 
@@ -109,7 +110,7 @@ public partial class CoreFixLibView : UserControl
 
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "Select an executable to diagnose",
+            Title = Loc.T("Select an executable to diagnose"),
             Filter = "Windows executable (*.exe)|*.exe|All files (*.*)|*.*",
             CheckFileExists = true
         };
@@ -126,7 +127,7 @@ public partial class CoreFixLibView : UserControl
     {
         using var dialog = new System.Windows.Forms.FolderBrowserDialog
         {
-            Description = "Select a game or application folder",
+            Description = Loc.T("Select a game or application folder"),
             UseDescriptionForTitle = true,
             ShowNewFolderButton = false
         };
@@ -156,7 +157,7 @@ public partial class CoreFixLibView : UserControl
 
         if (!PathExists(path))
         {
-            ToastRequested?.Invoke("The selected path does not exist.", StatusKind.Error);
+            ToastRequested?.Invoke(Loc.T("The selected path does not exist."), StatusKind.Error);
             return;
         }
 
@@ -170,8 +171,8 @@ public partial class CoreFixLibView : UserControl
 
         await TransitionToCoreResultsAsync();
         if (generation != _analysisGeneration) return;
-        CoreStatusText.Text = "Parsing PE headers and walking imports...";
-        CoreArchText.Text = "Scanning...";
+        CoreStatusText.Text = Loc.T("Parsing PE headers and walking imports...");
+        CoreArchText.Text = Loc.T("Scanning...");
         CoreTargetPath.Text = path;
         CoreFindings.ItemsSource = null;
         CoreRuntimeList.ItemsSource = null;
@@ -201,8 +202,8 @@ public partial class CoreFixLibView : UserControl
 
             if (!result.Success || result.TargetImage is null)
             {
-                CoreArchText.Text = "Invalid target";
-                CoreStatusText.Text = result.Error ?? "The PE audit failed.";
+                CoreArchText.Text = Loc.T("Invalid target");
+                CoreStatusText.Text = result.Error ?? Loc.T("The PE audit failed.");
                 return;
             }
 
@@ -221,9 +222,9 @@ public partial class CoreFixLibView : UserControl
         catch (Exception ex)
         {
             if (generation != _analysisGeneration) return;
-            CoreArchText.Text = "Audit failed";
+            CoreArchText.Text = Loc.T("Audit failed");
             CoreStatusText.Text = ex.Message;
-            ToastRequested?.Invoke("CoreFixLib audit failed: " + ex.Message, StatusKind.Error);
+            ToastRequested?.Invoke(Loc.T("CoreFixLib audit failed: ") + ex.Message, StatusKind.Error);
         }
         finally
         {
@@ -249,7 +250,7 @@ public partial class CoreFixLibView : UserControl
         WatchlistDocument document = AppWatchlist.Default.Load();
         if (AppWatchlist.Default.LastError is string readError)
         {
-            CoreWatchSummary.Text = "Watchlist could not be read";
+            CoreWatchSummary.Text = Loc.T("Watchlist could not be read");
             CoreWatchDetail.Text = readError;
             return;
         }
@@ -264,9 +265,9 @@ public partial class CoreFixLibView : UserControl
                 EntryId = entry.Id,
                 Label = entry.Label,
                 PathText = entry.Path,
-                StatusText = "WATCHING",
+                StatusText = Loc.T("WATCHING"),
                 DetailText = snapshot is null
-                    ? "No fingerprint captured yet."
+                    ? Loc.T("No fingerprint captured yet.")
                     : snapshot.Dependencies.Count + " dependencies · " +
                       snapshot.Runtimes.Count + " runtimes · fingerprinted " +
                       snapshot.CapturedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
@@ -276,13 +277,13 @@ public partial class CoreFixLibView : UserControl
 
         CoreWatchList.ItemsSource = rows;
         CoreWatchCheckButton.IsEnabled = rows.Count > 0;
-        CoreWatchAddButton.Content = _coreResult is null ? "Add folder..." : "Watch this target";
+        CoreWatchAddButton.Content = _coreResult is null ? Loc.T("Add folder...") : Loc.T("Watch this target");
         CoreWatchSummary.Text = rows.Count == 0
-            ? "No target is being watched."
+            ? Loc.T("No target is being watched.")
             : rows.Count + " of " + WatchlistService.MaxEntries + " watched target(s)";
 
         CoreWatchDetail.Text = _lastWatchlistResult is null
-            ? "CoreFixKit re-checks these targets at start-up and on demand. Only a real change raises a notification."
+            ? Loc.T("CoreFixKit re-checks these targets at start-up and on demand. Only a real change raises a notification.")
             : _lastWatchlistResult.SummaryText;
     }
 
@@ -294,7 +295,7 @@ public partial class CoreFixLibView : UserControl
         {
             using var dialog = new System.Windows.Forms.FolderBrowserDialog
             {
-                Description = "Select a game or application folder to watch",
+                Description = Loc.T("Select a game or application folder to watch"),
                 UseDescriptionForTitle = true,
                 ShowNewFolderButton = false
             };
@@ -328,7 +329,7 @@ public partial class CoreFixLibView : UserControl
     private async void CoreWatchCheck_Click(object sender, RoutedEventArgs e)
     {
         CoreWatchCheckButton.IsEnabled = false;
-        CoreWatchSummary.Text = "Fingerprinting watched targets...";
+        CoreWatchSummary.Text = Loc.T("Fingerprinting watched targets...");
 
         try
         {
@@ -336,17 +337,17 @@ public partial class CoreFixLibView : UserControl
             _lastWatchlistResult = result;
             CoreWatchList.ItemsSource = result.Rows;
             CoreWatchSummary.Text = result.EntriesChecked + " target(s) checked · " +
-                                    (result.HasChanges ? result.Changes.Count + " change(s)" : "no change");
+                                    (result.HasChanges ? result.Changes.Count + " change(s)" : Loc.T("no change"));
             CoreWatchDetail.Text = result.SummaryText;
 
             ToastRequested?.Invoke(
-                result.HasChanges ? result.NotificationText : "Watched targets are unchanged.",
+                result.HasChanges ? result.NotificationText : Loc.T("Watched targets are unchanged."),
                 result.HasChanges ? StatusKind.Warning : StatusKind.Success);
         }
         catch (Exception ex)
         {
             CoreWatchDetail.Text = ex.Message;
-            ToastRequested?.Invoke("Watchlist check failed: " + ex.Message, StatusKind.Error);
+            ToastRequested?.Invoke(Loc.T("Watchlist check failed: ") + ex.Message, StatusKind.Error);
         }
         finally
         {
@@ -583,15 +584,15 @@ public partial class CoreFixLibView : UserControl
     {
         if (_coreResult is null || string.IsNullOrWhiteSpace(_coreResult.TargetExecutable))
         {
-            ToastRequested?.Invoke("Select an executable first.", StatusKind.Warning);
+            ToastRequested?.Invoke(Loc.T("Select an executable first."), StatusKind.Warning);
             return;
         }
 
         int generation = _analysisGeneration;
         int launch = ++_launchGeneration;
         string executable = _coreResult.TargetExecutable;
-        CoreLaunchHeadline.Text = "Launching...";
-        CoreLaunchDetail.Text = "Monitoring startup and loaded modules.";
+        CoreLaunchHeadline.Text = Loc.T("Launching...");
+        CoreLaunchDetail.Text = Loc.T("Monitoring startup and loaded modules.");
         CoreLaunchCard.Visibility = Visibility.Visible;
 
         try
@@ -606,7 +607,7 @@ public partial class CoreFixLibView : UserControl
         catch (Exception ex)
         {
             if (generation != _analysisGeneration || launch != _launchGeneration) return;
-            CoreLaunchHeadline.Text = "Launch failed";
+            CoreLaunchHeadline.Text = Loc.T("Launch failed");
             CoreLaunchDetail.Text = ex.Message;
         }
     }
@@ -617,7 +618,7 @@ public partial class CoreFixLibView : UserControl
     {
         if (_coreResult is null)
         {
-            ToastRequested?.Invoke("Run a binary audit first.", StatusKind.Warning);
+            ToastRequested?.Invoke(Loc.T("Run a binary audit first."), StatusKind.Warning);
             return;
         }
 
@@ -625,11 +626,11 @@ public partial class CoreFixLibView : UserControl
         {
             string report = DiagnosticReportService.BuildCoreFixTextReport(_coreResult, _lastLaunchResult);
             Clipboard.SetText(report);
-            ToastRequested?.Invoke("CoreFixLib diagnostic report copied to clipboard.", StatusKind.Success);
+            ToastRequested?.Invoke(Loc.T("CoreFixLib diagnostic report copied to clipboard."), StatusKind.Success);
         }
         catch (Exception ex)
         {
-            ToastRequested?.Invoke("Could not copy the report: " + ex.Message, StatusKind.Error);
+            ToastRequested?.Invoke(Loc.T("Could not copy the report: ") + ex.Message, StatusKind.Error);
         }
     }
 
@@ -637,13 +638,13 @@ public partial class CoreFixLibView : UserControl
     {
         if (_coreResult is null)
         {
-            ToastRequested?.Invoke("Run a binary audit first.", StatusKind.Warning);
+            ToastRequested?.Invoke(Loc.T("Run a binary audit first."), StatusKind.Warning);
             return;
         }
 
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
-            Title = "Export CoreFixLib Diagnostic Report",
+            Title = Loc.T("Export CoreFixLib Diagnostic Report"),
             Filter = "Text Report (*.txt)|*.txt|JSON Report (*.json)|*.json",
             DefaultExt = ".txt",
             AddExtension = true,
@@ -669,7 +670,7 @@ public partial class CoreFixLibView : UserControl
         }
         catch (Exception ex)
         {
-            ToastRequested?.Invoke("Could not save the report: " + ex.Message, StatusKind.Error);
+            ToastRequested?.Invoke(Loc.T("Could not save the report: ") + ex.Message, StatusKind.Error);
         }
     }
 
@@ -689,7 +690,7 @@ public partial class CoreFixLibView : UserControl
 
         if (dialog.ShowDialog() != true)
         {
-            ToastRequested?.Invoke("Quarantine was cancelled.", StatusKind.Warning);
+            ToastRequested?.Invoke(Loc.T("Quarantine was cancelled."), StatusKind.Warning);
             return;
         }
 
@@ -797,7 +798,7 @@ public partial class CoreFixLibView : UserControl
         bool? confirmed = dialog.ShowDialog();
         if (confirmed != true)
         {
-            ToastRequested?.Invoke("Administrator elevation was cancelled.", StatusKind.Warning);
+            ToastRequested?.Invoke(Loc.T("Administrator elevation was cancelled."), StatusKind.Warning);
             return;
         }
 
@@ -823,7 +824,7 @@ public partial class CoreFixLibView : UserControl
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == NativeMethods.ERROR_CANCELLED)
         {
-            ToastRequested?.Invoke("Administrator elevation was cancelled.", StatusKind.Warning);
+            ToastRequested?.Invoke(Loc.T("Administrator elevation was cancelled."), StatusKind.Warning);
         }
         catch (Exception ex)
         {
@@ -842,12 +843,12 @@ public partial class CoreFixLibView : UserControl
 
         if (string.IsNullOrWhiteSpace(url))
         {
-            ToastRequested?.Invoke("This component has no official download page.", StatusKind.Warning);
+            ToastRequested?.Invoke(Loc.T("This component has no official download page."), StatusKind.Warning);
             return;
         }
 
         string pageName = finding.Runtime is null
-            ? "Official download page"
+            ? Loc.T("Official download page")
             : finding.Runtime.FamilyName + " download page";
 
         var dialog = new Dialogs.ExternalLinkPromptDialog(pageName, url);
@@ -859,18 +860,18 @@ public partial class CoreFixLibView : UserControl
 
         if (dialog.ShowDialog() != true)
         {
-            ToastRequested?.Invoke("Opening the download page was cancelled.", StatusKind.Warning);
+            ToastRequested?.Invoke(Loc.T("Opening the download page was cancelled."), StatusKind.Warning);
             return;
         }
 
         try
         {
             Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
-            ToastRequested?.Invoke("Opened the official download page in your browser.", StatusKind.Success);
+            ToastRequested?.Invoke(Loc.T("Opened the official download page in your browser."), StatusKind.Success);
         }
         catch (Exception ex)
         {
-            ToastRequested?.Invoke("Could not open the download page: " + ex.Message, StatusKind.Error);
+            ToastRequested?.Invoke(Loc.T("Could not open the download page: ") + ex.Message, StatusKind.Error);
         }
     }
 

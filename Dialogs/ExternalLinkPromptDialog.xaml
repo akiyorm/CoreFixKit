@@ -1,7 +1,8 @@
 <Window x:Class="WhyCantIDelete.Dialogs.ExternalLinkPromptDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Open download page"
+        xmlns:loc="clr-namespace:WhyCantIDelete.Services.Localization"
+        Title="{loc:T &quot;Open download page&quot;}"
         Width="430"
         SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
@@ -76,13 +77,13 @@
 
                     <StackPanel Grid.Column="1" Margin="14,1,0,0">
                         <TextBlock x:Name="TitleText"
-                                   Text="Open download page?"
+                                   Text="{loc:T &quot;Open download page?&quot;}"
                                    FontSize="16.5"
                                    FontWeight="SemiBold"
                                    Foreground="{StaticResource TextPrimaryBrush}" />
                         <TextBlock x:Name="SubtitleText"
                                    Margin="0,4,0,0"
-                                   Text="This will open the official page in your default browser."
+                                   Text="{loc:T &quot;This will open the official page in your default browser.&quot;}"
                                    FontSize="10.5"
                                    Foreground="{StaticResource TextSecondaryBrush}"
                                    TextWrapping="Wrap" />
@@ -96,7 +97,7 @@
                             BorderBrush="{StaticResource BorderBrush}"
                             BorderThickness="1">
                         <StackPanel>
-                            <TextBlock Text="PAGE"
+                            <TextBlock Text="{loc:T &quot;PAGE&quot;}"
                                        FontSize="9.5"
                                        FontWeight="SemiBold"
                                        Foreground="{StaticResource TextMutedBrush}" />
@@ -142,7 +143,7 @@
 
                     <Button x:Name="CancelButton"
                             Grid.Column="1"
-                            Content="Cancel"
+                            Content="{loc:T &quot;Cancel&quot;}"
                             Style="{StaticResource GhostButton}"
                             Width="96"
                             Height="38"
@@ -170,7 +171,7 @@
                                       StrokeLineJoin="Round"
                                       Fill="Transparent" />
                             </Viewbox>
-                            <TextBlock Text="Open in Browser"
+                            <TextBlock Text="{loc:T &quot;Open in Browser&quot;}"
                                        FontWeight="SemiBold"
                                        Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                         </StackPanel>

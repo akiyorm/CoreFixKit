@@ -1,6 +1,7 @@
 <UserControl x:Class="WhyCantIDelete.Views.DeleteFixView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:WhyCantIDelete.Services.Localization"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              mc:Ignorable="d">
@@ -167,7 +168,7 @@
                                         HorizontalAlignment="Center"
                                         Margin="0,12,0,0">
                                 <Button x:Name="OrbViewLocksButton"
-                                        Content="View Locks"
+                                        Content="{loc:T &quot;View Locks&quot;}"
                                         Style="{StaticResource PrimaryPill}"
                                         Height="36"
                                         Padding="20,0"
@@ -190,12 +191,12 @@
                                                   StrokeLineJoin="Round"
                                                   Fill="Transparent" />
                                         </Viewbox>
-                                        <TextBlock Text="Delete Now" />
+                                        <TextBlock Text="{loc:T &quot;Delete Now&quot;}" />
                                     </StackPanel>
                                 </Button>
 
                                 <Button x:Name="OrbDeletePermButton"
-                                        Content="Delete Permanently (Shift+Del)"
+                                        Content="{loc:T &quot;Delete Permanently (Shift+Del)&quot;}"
                                         Style="{StaticResource LinkButton}"
                                         Margin="10,0,0,0"
                                         VerticalAlignment="Center"
@@ -256,7 +257,7 @@
                                                   StrokeLineJoin="Round"
                                                   Fill="Transparent" />
                                         </Viewbox>
-                                        <TextBlock Text="Select File" />
+                                        <TextBlock Text="{loc:T &quot;Select File&quot;}" />
                                     </StackPanel>
                                 </Button>
 
@@ -272,7 +273,7 @@
                                                   StrokeLineJoin="Round"
                                                   Fill="Transparent" />
                                         </Viewbox>
-                                        <TextBlock Text="Select Folder" />
+                                        <TextBlock Text="{loc:T &quot;Select Folder&quot;}" />
                                     </StackPanel>
                                 </Button>
                             </Grid>
@@ -293,7 +294,7 @@
                                     <TextBlock FontSize="9.5"
                                                Foreground="{StaticResource TextSecondaryBrush}"
                                                TextTrimming="CharacterEllipsis">
-                                        <Run Text="Running with " /><Run Text="{Binding PrivilegeText, Mode=OneWay}" />
+                                        <Run Text="{Binding PrivilegeText, Mode=OneWay}" />
                                     </TextBlock>
                                 </StackPanel>
                             </Border>
@@ -374,7 +375,7 @@
                                             Width="28"
                                             Height="28"
                                             Margin="4,0,0,0"
-                                            ToolTip="Re-scan this target"
+                                            ToolTip="{loc:T &quot;Re-scan this target&quot;}"
                                             Click="Rescan_Click">
                                         <Viewbox Width="13" Height="13">
                                             <Path Data="M17.65,6.35 C16.2,4.9 14.21,4 12,4 C7.58,4 4,7.58 4,12 C4,16.42 7.58,20 12,20 C15.73,20 18.84,17.45 19.73,14 L17.65,14 C16.83,16.33 14.61,18 12,18 C8.69,18 6,15.31 6,12 C6,8.69 8.69,6 12,6 C13.66,6 15.14,6.69 16.22,7.78 L13,11 L20,11 L20,4 Z"
@@ -446,19 +447,19 @@
 
                                                     <WrapPanel Margin="0,6,0,0">
                                                         <Border Style="{StaticResource BadgeFile}" Visibility="{Binding HasFileHandleLock, Converter={StaticResource BoolToVis}}">
-                                                            <TextBlock Text="FILE HANDLE" Style="{StaticResource BadgeText}" Foreground="{StaticResource BlueTextBrush}" />
+                                                            <TextBlock Text="{loc:T &quot;FILE HANDLE&quot;}" Style="{StaticResource BadgeText}" Foreground="{StaticResource BlueTextBrush}" />
                                                         </Border>
                                                         <Border Style="{StaticResource BadgeModule}" Visibility="{Binding LoadedModuleDetected, Converter={StaticResource BoolToVis}}">
-                                                            <TextBlock Text="DLL / MODULE" Style="{StaticResource BadgeText}" Foreground="{StaticResource PurpleTextBrush}" />
+                                                            <TextBlock Text="{loc:T &quot;DLL / MODULE&quot;}" Style="{StaticResource BadgeText}" Foreground="{StaticResource PurpleTextBrush}" />
                                                         </Border>
                                                         <Border Style="{StaticResource BadgeCwd}" Visibility="{Binding CwdDetected, Converter={StaticResource BoolToVis}}">
-                                                            <TextBlock Text="WORKING DIR (CWD)" Style="{StaticResource BadgeText}" Foreground="{StaticResource AmberTextBrush}" />
+                                                            <TextBlock Text="{loc:T &quot;WORKING DIR (CWD)&quot;}" Style="{StaticResource BadgeText}" Foreground="{StaticResource AmberTextBrush}" />
                                                         </Border>
                                                         <Border Style="{StaticResource BadgeService}" Visibility="{Binding HasServices, Converter={StaticResource BoolToVis}}">
                                                             <TextBlock Text="{Binding ServiceBadgeText}" Style="{StaticResource BadgeText}" Foreground="{StaticResource CyanTextBrush}" />
                                                         </Border>
                                                         <Border Style="{StaticResource BadgeCritical}" Visibility="{Binding IsProtected, Converter={StaticResource BoolToVis}}">
-                                                            <TextBlock Text="CRITICAL OS" Style="{StaticResource BadgeText}" Foreground="{StaticResource RoseTextBrush}" />
+                                                            <TextBlock Text="{loc:T &quot;CRITICAL OS&quot;}" Style="{StaticResource BadgeText}" Foreground="{StaticResource RoseTextBrush}" />
                                                         </Border>
                                                     </WrapPanel>
                                                 </StackPanel>
@@ -489,7 +490,7 @@
                                         IsEnabled="{Binding CanExecutePrimaryDeleteAction}"
                                         Click="UnlockAll_Click" />
 
-                                <Button Content="Schedule Reboot Delete"
+                                <Button Content="{loc:T &quot;Schedule Reboot Delete&quot;}"
                                         Style="{StaticResource GhostPill}"
                                         Height="36"
                                         Margin="0,7,0,0"
@@ -560,7 +561,7 @@
                                                 Width="28"
                                                 Height="28"
                                                 VerticalAlignment="Top"
-                                                ToolTip="Copy executable path"
+                                                ToolTip="{loc:T &quot;Copy executable path&quot;}"
                                                 Click="CopyPath_Click">
                                             <Viewbox Width="13" Height="13">
                                                 <Path Data="M9,9 H21 V21 H9 Z M5,15 H3 V3 H15 V5"
@@ -595,7 +596,7 @@
                                                        FontSize="11.5"
                                                        FontWeight="SemiBold"
                                                        Foreground="{StaticResource RoseTextBrush}" />
-                                            <TextBlock Text="Termination, suspension, and handle-close actions are blocked for protected components. Use Schedule Reboot Delete only for valid non-OS paths."
+                                            <TextBlock Text="{loc:T &quot;Termination, suspension, and handle-close actions are blocked for protected components. Use Schedule Reboot Delete only for valid non-OS paths.&quot;}"
                                                        Margin="0,3,0,0"
                                                        FontSize="10.5"
                                                        LineHeight="15"
@@ -605,7 +606,7 @@
                                     </StackPanel>
                                 </Border>
 
-                                <TextBlock Text="LOCK EVIDENCE"
+                                <TextBlock Text="{loc:T &quot;LOCK EVIDENCE&quot;}"
                                            Style="{StaticResource GroupHeading}"
                                            Margin="4,14,4,7" />
 
@@ -617,24 +618,24 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <StackPanel>
-                                                <TextBlock Text="DETECTION METHOD" Style="{StaticResource EvidenceLabel}" />
+                                                <TextBlock Text="{loc:T &quot;DETECTION METHOD&quot;}" Style="{StaticResource EvidenceLabel}" />
                                                 <TextBlock Text="{Binding SelectedLock.MethodText}" Style="{StaticResource EvidenceValue}" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="1" Margin="10,0,0,0">
-                                                <TextBlock Text="SESSION" Style="{StaticResource EvidenceLabel}" />
+                                                <TextBlock Text="{loc:T &quot;SESSION&quot;}" Style="{StaticResource EvidenceLabel}" />
                                                 <TextBlock Text="{Binding SelectedLock.SessionText}" Style="{StaticResource EvidenceValue}" />
                                             </StackPanel>
                                         </Grid>
 
                                         <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,10,0,10" />
 
-                                        <TextBlock Text="WHY IT LOCKS" Style="{StaticResource EvidenceLabel}" />
+                                        <TextBlock Text="{loc:T &quot;WHY IT LOCKS&quot;}" Style="{StaticResource EvidenceLabel}" />
                                         <TextBlock Text="{Binding SelectedLock.LockReasonText}" Style="{StaticResource EvidenceValue}" Margin="0,0,0,10" />
 
-                                        <TextBlock Text="LOCKED RESOURCE" Style="{StaticResource EvidenceLabel}" />
+                                        <TextBlock Text="{loc:T &quot;LOCKED RESOURCE&quot;}" Style="{StaticResource EvidenceLabel}" />
                                         <TextBlock Text="{Binding SelectedLock.LockedFilesSummary}" Style="{StaticResource EvidenceValue}" FontFamily="Cascadia Mono, Consolas" FontSize="10" Margin="0,0,0,10" />
 
-                                        <TextBlock Text="NT HANDLES" Style="{StaticResource EvidenceLabel}" />
+                                        <TextBlock Text="{loc:T &quot;NT HANDLES&quot;}" Style="{StaticResource EvidenceLabel}" />
                                         <TextBlock Text="{Binding SelectedLock.HandleSummaryText}" Style="{StaticResource EvidenceValue}" FontFamily="Cascadia Mono, Consolas" FontSize="10" Margin="0,0,0,4" />
 
                                         <ItemsControl ItemsSource="{Binding SelectedLock.HandleDetails}"
@@ -660,13 +661,13 @@
 
                                         <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,8,0,10" />
 
-                                        <TextBlock Text="WINDOW TITLE" Style="{StaticResource EvidenceLabel}" />
+                                        <TextBlock Text="{loc:T &quot;WINDOW TITLE&quot;}" Style="{StaticResource EvidenceLabel}" />
                                         <TextBlock Text="{Binding SelectedLock.WindowTitleText}" Style="{StaticResource EvidenceValue}" />
                                     </StackPanel>
                                 </Border>
 
                                 <StackPanel Visibility="{Binding SelectedHasServices, Converter={StaticResource BoolToVis}}">
-                                    <TextBlock Text="WINDOWS SERVICE ATTRIBUTION"
+                                    <TextBlock Text="{loc:T &quot;WINDOWS SERVICE ATTRIBUTION&quot;}"
                                                Style="{StaticResource GroupHeading}"
                                                Margin="4,14,4,7" />
                                     <Border Style="{StaticResource Card}">
@@ -684,7 +685,7 @@
                                     </Border>
                                 </StackPanel>
 
-                                <TextBlock Text="ACTIONS"
+                                <TextBlock Text="{loc:T &quot;ACTIONS&quot;}"
                                            Style="{StaticResource GroupHeading}"
                                            Margin="4,14,4,7" />
 
@@ -715,7 +716,7 @@
                                                       StrokeThickness="1.8"
                                                       Fill="Transparent" />
                                             </Viewbox>
-                                            <TextBlock Text="Stop Service" />
+                                            <TextBlock Text="{loc:T &quot;Stop Service&quot;}" />
                                         </StackPanel>
                                     </Button>
 
@@ -732,7 +733,7 @@
                                                       StrokeLineJoin="Round"
                                                       Fill="Transparent" />
                                             </Viewbox>
-                                            <TextBlock Text="Open File Location" />
+                                            <TextBlock Text="{loc:T &quot;Open File Location&quot;}" />
                                         </StackPanel>
                                     </Button>
                                 </StackPanel>

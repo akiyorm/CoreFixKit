@@ -23,6 +23,7 @@ public sealed class AppSettings : INotifyPropertyChanged
     private bool _crashSentinelEnabled = true;
     private bool _minimizeToTray;
     private bool _runAtStartup;
+    private string _language = string.Empty;
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action<string>? SaveFailed;
@@ -144,6 +145,28 @@ public sealed class AppSettings : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// Saved user-interface language code (<c>en</c> or <c>tr</c>). An empty value means the user
+    /// has not chosen yet, so the Windows display language decides at start-up.
+    /// </summary>
+    public string Language
+    {
+        get => _language;
+        set
+        {
+            string normalized = value ?? string.Empty;
+
+            if (_language == normalized)
+            {
+                return;
+            }
+
+            _language = normalized;
+            Save();
+            OnPropertyChanged();
+        }
+    }
+
     public static AppSettings Load()
     {
         var settings = new AppSettings();
@@ -171,6 +194,7 @@ public sealed class AppSettings : INotifyPropertyChanged
                 settings._crashSentinelEnabled = data.CrashSentinelEnabled;
                 settings._minimizeToTray = data.MinimizeToTray;
                 settings._runAtStartup = data.RunAtStartup;
+                settings._language = data.Language ?? string.Empty;
             }
         }
         catch
@@ -202,7 +226,8 @@ public sealed class AppSettings : INotifyPropertyChanged
                 ExplorerContextMenuEnabled = _explorerContextMenuEnabled,
                 CrashSentinelEnabled = _crashSentinelEnabled,
                 MinimizeToTray = _minimizeToTray,
-                RunAtStartup = _runAtStartup
+                RunAtStartup = _runAtStartup,
+                Language = _language
             };
 
             // A property setter changes only that property; preserve other instances' preferences.
@@ -240,5 +265,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         public bool MinimizeToTray { get; set; } = false;
 
         public bool RunAtStartup { get; set; } = false;
+
+        public string? Language { get; set; }
     }
 }

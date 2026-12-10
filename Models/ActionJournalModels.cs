@@ -2,6 +2,7 @@
 using System.Globalization;
 using System.Text.Json.Serialization;
 using System.Windows.Media;
+using WhyCantIDelete.Services.Localization;
 
 namespace WhyCantIDelete.Models;
 
@@ -177,8 +178,8 @@ public sealed class ActionJournalStats
     public int Reversed { get; init; }
 
     public string SummaryText => Total == 0
-        ? "No action has been performed yet."
-        : $"{Total} action(s) recorded  ·  {Undoable} reversible now  ·  {Reversed} reversed";
+        ? Loc.T("No action has been performed yet.")
+        : Loc.Format("{0} action(s) recorded  ·  {1} reversible now  ·  {2} reversed", Total, Undoable, Reversed);
 
     public static ActionJournalStats Build(System.Collections.Generic.IReadOnlyList<ActionJournalEntry> entries)
     {

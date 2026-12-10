@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using WhyCantIDelete.Models;
 using WhyCantIDelete.Models.CoreFix;
 using WhyCantIDelete.Services;
+using WhyCantIDelete.Services.Localization;
 
 namespace WhyCantIDelete.ViewModels;
 
@@ -113,9 +114,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public string PageTitle => _currentPage switch
     {
-        AppPage.Results => "Lock Results",
-        AppPage.Inspector => "Inspector",
-        AppPage.Settings => "Settings",
+        AppPage.Results => Loc.T("Lock Results"),
+        AppPage.Inspector => Loc.T("Inspector"),
+        AppPage.Settings => Loc.T("Settings"),
         AppPage.CoreFixLib => "CoreFixLib",
         AppPage.CrashFix => "CrashFix",
         AppPage.Updates => "Updates",
@@ -484,6 +485,52 @@ public sealed class MainViewModel : INotifyPropertyChanged
             }
 
             _settings.RunAtStartup = value;
+            OnPropertyChanged();
+        }
+    }
+
+    // ------------------------------------------------------------------ language
+
+    public const string TurkishLanguageName = "Türkçe";
+    public const string EnglishLanguageName = "English";
+
+    /// <summary>Languages shipped today. Add a new entry here when another language is added.</summary>
+    public IReadOnlyList<string> LanguageOptions { get; } = new[] { EnglishLanguageName, TurkishLanguageName };
+
+    private bool _languageRestartPending;
+
+    /// <summary>
+    /// True when the saved language differs from the one this session was started with, so the
+    /// Settings page can ask for a restart before the new language takes effect.
+    /// </summary>
+    public bool IsLanguageRestartPending
+    {
+        get => _languageRestartPending;
+        private set => SetProperty(ref _languageRestartPending, value);
+    }
+
+    /// <summary>
+    /// Language shown in Settings. Reading returns the language in effect for this session;
+    /// writing stores the preference that the next start applies.
+    /// </summary>
+    public string SelectedLanguage
+    {
+        get => Loc.Language == AppLanguage.Turkish ? TurkishLanguageName : EnglishLanguageName;
+        set
+        {
+            string code = string.Equals(value, TurkishLanguageName, StringComparison.Ordinal)
+                ? Loc.TurkishCode
+                : Loc.EnglishCode;
+
+            if (_settings.Language == code)
+            {
+                IsLanguageRestartPending = !string.Equals(code, Loc.LanguageCode, StringComparison.OrdinalIgnoreCase);
+                OnPropertyChanged();
+                return;
+            }
+
+            _settings.Language = code;
+            IsLanguageRestartPending = !string.Equals(code, Loc.LanguageCode, StringComparison.OrdinalIgnoreCase);
             OnPropertyChanged();
         }
     }

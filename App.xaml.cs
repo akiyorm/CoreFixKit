@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Threading;
 using WhyCantIDelete.Services;
 using WhyCantIDelete.Services.CoreFix;
+using WhyCantIDelete.Services.Localization;
 
 namespace WhyCantIDelete;
 
@@ -64,6 +65,10 @@ public partial class App : Application
         StartupPath = CoreFixStartupPath is null ? ParseStartupPath(e.Args) : null;
         AttachGlobalExceptionHandlers();
         Services.PrivilegeManager.EnsureDebugPrivilege();
+
+        // The language is fixed before the first window is parsed, so its XAML already uses the
+        // saved preference or, on a fresh profile, the Windows display language.
+        Loc.Initialize(AppSettings.Load().Language);
         base.OnStartup(e);
 
         var window = new MainWindow();

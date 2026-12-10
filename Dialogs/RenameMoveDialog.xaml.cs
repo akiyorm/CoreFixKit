@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
+using WhyCantIDelete.Services.Localization;
 
 namespace WhyCantIDelete.Dialogs;
 
@@ -16,7 +17,7 @@ public partial class RenameMoveDialog : Window
         _sourcePath = sourcePath;
         _isDirectory = isDirectory;
 
-        Title = isDirectory ? "Rename or move folder" : "Rename or move file";
+        Title = isDirectory ? Loc.T("Rename or move folder") : Loc.T("Rename or move file");
         SourceText.Text = sourcePath;
         PathBox.Text = sourcePath;
     }
@@ -45,7 +46,7 @@ public partial class RenameMoveDialog : Window
 
         using var dialog = new System.Windows.Forms.FolderBrowserDialog
         {
-            Description = "Select the destination folder",
+            Description = Loc.T("Select the destination folder"),
             UseDescriptionForTitle = true,
             ShowNewFolderButton = true,
             SelectedPath = currentDirectory ?? string.Empty
@@ -68,7 +69,7 @@ public partial class RenameMoveDialog : Window
 
         if (string.IsNullOrWhiteSpace(destination))
         {
-            ShowError("Enter a new name or a full destination path.");
+            ShowError(Loc.T("Enter a new name or a full destination path."));
             return;
         }
 
@@ -82,7 +83,7 @@ public partial class RenameMoveDialog : Window
         }
         catch (Exception ex)
         {
-            ShowError("Invalid path: " + ex.Message);
+            ShowError(Loc.T("Invalid path: ") + ex.Message);
             return;
         }
 
@@ -95,14 +96,14 @@ public partial class RenameMoveDialog : Window
 
         if (File.Exists(target) || Directory.Exists(target))
         {
-            ShowError("The destination already exists. Choose another name.");
+            ShowError(Loc.T("The destination already exists. Choose another name."));
             return;
         }
 
         string? parent = Path.GetDirectoryName(target);
         if (string.IsNullOrWhiteSpace(parent) || !Directory.Exists(parent))
         {
-            ShowError("The destination folder does not exist.");
+            ShowError(Loc.T("The destination folder does not exist."));
             return;
         }
 
@@ -111,7 +112,7 @@ public partial class RenameMoveDialog : Window
                 source.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar,
                 StringComparison.OrdinalIgnoreCase))
         {
-            ShowError("A folder cannot be moved inside itself.");
+            ShowError(Loc.T("A folder cannot be moved inside itself."));
             return;
         }
 

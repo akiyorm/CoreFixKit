@@ -1,7 +1,8 @@
 <Window x:Class="WhyCantIDelete.Dialogs.RenameMoveDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Rename or move"
+        xmlns:loc="clr-namespace:WhyCantIDelete.Services.Localization"
+        Title="{loc:T &quot;Rename or move&quot;}"
         Width="680"
         SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
@@ -12,11 +13,11 @@
 
     <Grid Margin="24">
         <StackPanel>
-            <TextBlock Text="Rename or move the target"
+            <TextBlock Text="{loc:T &quot;Rename or move the target&quot;}"
                        FontSize="19"
                        FontWeight="SemiBold" />
 
-            <TextBlock Text="Source"
+            <TextBlock Text="{loc:T &quot;Source&quot;}"
                        Style="{StaticResource Caption}"
                        Margin="0,16,0,6" />
 
@@ -31,7 +32,7 @@
                            Foreground="{StaticResource MutedBrush}" />
             </Border>
 
-            <TextBlock Text="New path or name"
+            <TextBlock Text="{loc:T &quot;New path or name&quot;}"
                        Style="{StaticResource Caption}"
                        Margin="0,14,0,6" />
 
@@ -48,7 +49,7 @@
                          KeyDown="PathBox_KeyDown" />
 
                 <Button Grid.Column="1"
-                        Content="Browse..."
+                        Content="{loc:T &quot;Browse...&quot;}"
                         Style="{StaticResource GhostButton}"
                         Margin="8,0,0,0"
                         Height="36"
@@ -65,14 +66,14 @@
             <StackPanel Orientation="Horizontal"
                         HorizontalAlignment="Right"
                         Margin="0,24,0,0">
-                <Button Content="Cancel"
+                <Button Content="{loc:T &quot;Cancel&quot;}"
                         Style="{StaticResource GhostButton}"
                         Width="104"
                         Margin="0,0,10,0"
                         IsCancel="True"
                         Click="Cancel_Click" />
 
-                <Button Content="Move / Rename"
+                <Button Content="{loc:T &quot;Move / Rename&quot;}"
                         Style="{StaticResource PrimaryButton}"
                         Width="170"
                         IsDefault="True"

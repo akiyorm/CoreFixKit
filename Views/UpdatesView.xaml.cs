@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using WhyCantIDelete.Services;
 using WhyCantIDelete.ViewModels;
+using WhyCantIDelete.Services.Localization;
 
 namespace WhyCantIDelete.Views;
 
@@ -30,7 +31,7 @@ public partial class UpdatesView : UserControl
 
         viewModel.IsUpdateBusy = true;
         ViewModel.IsChecking = true;
-        viewModel.UpdateStatusText = "Checking GitHub for the latest release...";
+        viewModel.UpdateStatusText = Loc.T("Checking GitHub for the latest release...");
         ViewModel.StatusMessage = viewModel.UpdateStatusText;
 
         try
@@ -45,7 +46,7 @@ public partial class UpdatesView : UserControl
         }
         catch (Exception ex)
         {
-            viewModel.UpdateStatusText = "Update check failed: " + ex.Message;
+            viewModel.UpdateStatusText = Loc.T("Update check failed: ") + ex.Message;
             ViewModel.StatusMessage = viewModel.UpdateStatusText;
             ToastRequested?.Invoke(viewModel.UpdateStatusText, StatusKind.Error);
         }
@@ -68,7 +69,7 @@ public partial class UpdatesView : UserControl
         if (string.IsNullOrWhiteSpace(url) ||
             !Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
         {
-            ToastRequested?.Invoke("No release page is available yet.", StatusKind.Warning);
+            ToastRequested?.Invoke(Loc.T("No release page is available yet."), StatusKind.Warning);
             return;
         }
 
@@ -78,7 +79,7 @@ public partial class UpdatesView : UserControl
         }
         catch (Exception ex)
         {
-            ToastRequested?.Invoke("Could not open the release page: " + ex.Message, StatusKind.Error);
+            ToastRequested?.Invoke(Loc.T("Could not open the release page: ") + ex.Message, StatusKind.Error);
         }
     }
 }

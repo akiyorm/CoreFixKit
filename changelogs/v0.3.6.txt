@@ -1,0 +1,15 @@
+### v0.3.6 (2026-12-10) - Turkish UI & Language Selection
++ Added: Turkish interface, translated labels, dialogs and notifications
++ Added: Automatic start language from the Windows display language (Turkish -> Turkish, otherwise English)
++ Added: Settings > Lang section with an application language menu (TR / EN)
++ Added: Restart notice and a "Restart" link after a language change
++ Added: Live GitHub release check against the public CoreFixKit repository
+---
++ Changed: Settings page split into Behaviour, Language, Crash Sentinel and Reports sections
++ Changed: Updates tab keeps its English header name; the version card title reads "Update"
++ Changed: Turkish wording for the standard-user notice, tray, startup, report and journal texts
++ Changed: The update channel URL no longer uses a placeholder owner
++ Fixed: Update status messages stayed English in the Turkish interface
++ Fixed: Action journal summary stayed English in the Turkish interface
+---
+- Removed: SeDebugPrivilege wording from user-facing status labels

@@ -799,7 +799,7 @@
     <Style x:Key="ComboBoxItem" TargetType="ComboBoxItem">
         <Setter Property="Foreground" Value="#E2E8F0" />
         <Setter Property="Background" Value="#121826" />
-        <Setter Property="Padding" Value="9,6" />
+        <Setter Property="Padding" Value="12,9" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="Template">
             <Setter.Value><ControlTemplate TargetType="ComboBoxItem"><Border x:Name="ItemBorder" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><ContentPresenter /></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ItemBorder" Property="Background" Value="#1D2638" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value>

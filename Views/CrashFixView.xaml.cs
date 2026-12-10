@@ -16,6 +16,7 @@ using WhyCantIDelete.Models.CoreFix;
 using WhyCantIDelete.Services;
 using WhyCantIDelete.Services.CoreFix;
 using WhyCantIDelete.ViewModels;
+using WhyCantIDelete.Services.Localization;
 
 namespace WhyCantIDelete.Views;
 
@@ -94,7 +95,7 @@ public partial class CrashFixView : UserControl
         if (!entry.HasSourceFile)
         {
             ToastRequested?.Invoke(
-                "The original crash record is no longer on disk; the stored summary is kept.",
+                Loc.T("The original crash record is no longer on disk; the stored summary is kept."),
                 StatusKind.Warning);
             return;
         }
@@ -128,7 +129,7 @@ public partial class CrashFixView : UserControl
         CrashDumpBadge.BorderBrush = accent;
         CrashDumpBadgeText.Foreground = accent;
 
-        CrashDumpEnableButton.Content = status.IsAdministrator ? "Enable dump collection" : "Enable (admin)";
+        CrashDumpEnableButton.Content = status.IsAdministrator ? Loc.T("Enable dump collection") : Loc.T("Enable (admin)");
         CrashDumpEnableButton.Visibility = status.Enabled ? Visibility.Collapsed : Visibility.Visible;
         CrashDumpDisableButton.Visibility = status.Enabled ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -170,14 +171,14 @@ public partial class CrashFixView : UserControl
         }
         catch (Exception ex)
         {
-            ToastRequested?.Invoke("The dump folder could not be opened: " + ex.Message, StatusKind.Error);
+            ToastRequested?.Invoke(Loc.T("The dump folder could not be opened: ") + ex.Message, StatusKind.Error);
         }
     }
 
     private void RequestDumpElevation()
     {
         Window? owner = Window.GetWindow(this);
-        var dialog = new Dialogs.ElevationPromptDialog("Local dump collection");
+        var dialog = new Dialogs.ElevationPromptDialog(Loc.T("Local dump collection"));
 
         if (owner is not null)
         {
@@ -186,7 +187,7 @@ public partial class CrashFixView : UserControl
 
         if (dialog.ShowDialog() != true)
         {
-            ToastRequested?.Invoke("Administrator elevation was cancelled.", StatusKind.Warning);
+            ToastRequested?.Invoke(Loc.T("Administrator elevation was cancelled."), StatusKind.Warning);
             return;
         }
 
@@ -206,7 +207,7 @@ public partial class CrashFixView : UserControl
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == NativeMethods.ERROR_CANCELLED)
         {
-            ToastRequested?.Invoke("Administrator elevation was cancelled.", StatusKind.Warning);
+            ToastRequested?.Invoke(Loc.T("Administrator elevation was cancelled."), StatusKind.Warning);
         }
         catch (Exception ex)
         {
@@ -301,7 +302,7 @@ public partial class CrashFixView : UserControl
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Select a crash report or minidump",
+            Title = Loc.T("Select a crash report or minidump"),
             Filter = "Crash records (*.wer;*.dmp;*.mdmp)|*.wer;*.dmp;*.mdmp|" +
                      "Windows Error Reporting (*.wer)|*.wer|" +
                      "Minidump (*.dmp)|*.dmp|" +
@@ -322,7 +323,7 @@ public partial class CrashFixView : UserControl
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Select an executable to monitor",
+            Title = Loc.T("Select an executable to monitor"),
             Filter = "Windows executable (*.exe)|*.exe|All files (*.*)|*.*",
             CheckFileExists = true
         };
@@ -357,7 +358,7 @@ public partial class CrashFixView : UserControl
         }
 
         CrashBusyCard.Visibility = Visibility.Visible;
-        CrashBusyText.Text = "Scanning the Windows Error Reporting archive…";
+        CrashBusyText.Text = Loc.T("Scanning the Windows Error Reporting archive…");
 
         try
         {
@@ -372,7 +373,7 @@ public partial class CrashFixView : UserControl
             {
                 ToastRequested?.Invoke(
                     records.Count == 0
-                        ? "No crash report was found in the WER archive."
+                        ? Loc.T("No crash report was found in the WER archive.")
                         : records.Count + " crash record(s) found.",
                     records.Count == 0 ? StatusKind.Warning : StatusKind.Success);
             }
@@ -381,7 +382,7 @@ public partial class CrashFixView : UserControl
         {
             if (!silent)
             {
-                ToastRequested?.Invoke("Crash archive scan failed: " + ex.Message, StatusKind.Error);
+                ToastRequested?.Invoke(Loc.T("Crash archive scan failed: ") + ex.Message, StatusKind.Error);
             }
         }
         finally
@@ -399,9 +400,9 @@ public partial class CrashFixView : UserControl
 
         if (launch && ProcessInspector.IsAdministrator)
         {
-            var confirm = new Dialogs.ConfirmDialog("Run executable as Administrator",
-                "This executable will run with this CoreFixKit session's Administrator privileges.",
-                "Launch & Monitor", danger: true, detail: path);
+            var confirm = new Dialogs.ConfirmDialog(Loc.T("Run executable as Administrator"),
+                Loc.T("This executable will run with this CoreFixKit session's Administrator privileges."),
+                Loc.T("Launch & Monitor"), danger: true, detail: path);
             confirm.Owner = Window.GetWindow(this);
             if (confirm.ShowDialog() != true) return;
         }
@@ -409,8 +410,8 @@ public partial class CrashFixView : UserControl
         _busy = true;
         CrashBusyCard.Visibility = Visibility.Visible;
         CrashBusyText.Text = launch
-            ? "Launching and monitoring the process (up to 10 seconds)…"
-            : "Analyzing crash record…";
+            ? Loc.T("Launching and monitoring the process (up to 10 seconds)…")
+            : Loc.T("Analyzing crash record…");
 
         try
         {
@@ -433,7 +434,7 @@ public partial class CrashFixView : UserControl
             if (!result.Success)
             {
                 ToastRequested?.Invoke(
-                    result.Error ?? "The crash record could not be analyzed.",
+                    result.Error ?? Loc.T("The crash record could not be analyzed."),
                     StatusKind.Error);
             }
             else if (result.ErrorCount > 0)
@@ -444,12 +445,12 @@ public partial class CrashFixView : UserControl
             }
             else
             {
-                ToastRequested?.Invoke("Crash analysis complete.", StatusKind.Success);
+                ToastRequested?.Invoke(Loc.T("Crash analysis complete."), StatusKind.Success);
             }
         }
         catch (Exception ex)
         {
-            ToastRequested?.Invoke("Crash analysis failed: " + ex.Message, StatusKind.Error);
+            ToastRequested?.Invoke(Loc.T("Crash analysis failed: ") + ex.Message, StatusKind.Error);
         }
         finally
         {
@@ -462,7 +463,7 @@ public partial class CrashFixView : UserControl
 
     private void Render(CrashAnalysisResult result)
     {
-        CrashHeadline.Text = string.IsNullOrWhiteSpace(result.Headline) ? "Crash recorded" : result.Headline;
+        CrashHeadline.Text = string.IsNullOrWhiteSpace(result.Headline) ? Loc.T("Crash recorded") : result.Headline;
         CrashDiagnosis.Text = result.Diagnosis;
         CrashSuggestion.Text = result.Suggestion;
 
@@ -472,16 +473,16 @@ public partial class CrashFixView : UserControl
         CrashSeverityText.Text = result.Severity.ToUpperInvariant();
         CrashSignatureCard.BorderBrush = TintedBorder(severityBrush, 0.42);
         CrashSourceBadge.Text = result.SourceText.StartsWith("Windows Error Reporting", StringComparison.Ordinal)
-            ? "WER"
+            ? Loc.T("WER")
             : result.Source switch
             {
-                CrashSourceKind.MiniDump => "DUMP",
-                CrashSourceKind.LiveMonitor => "LIVE",
-                CrashSourceKind.KernelDump => "KERNEL",
+                CrashSourceKind.MiniDump => Loc.T("DUMP"),
+                CrashSourceKind.LiveMonitor => Loc.T("LIVE"),
+                CrashSourceKind.KernelDump => Loc.T("KERNEL"),
                 _ => "—"
             };
 
-        CrashCodeBadge.Text = result.ExceptionCode is null ? "NO CODE" : result.ExceptionCodeText;
+        CrashCodeBadge.Text = result.ExceptionCode is null ? Loc.T("NO CODE") : result.ExceptionCodeText;
         CrashApplicationName.Text = string.IsNullOrWhiteSpace(result.ApplicationName) ? "—" : result.ApplicationName;
         CrashEventTime.Text = result.EventTimeText;
         CrashExceptionName.Text = string.IsNullOrWhiteSpace(result.ExceptionName)
@@ -500,9 +501,9 @@ public partial class CrashFixView : UserControl
             CrashKernelParameters.Text = result.BugCheckParametersText;
             CrashKernelStack.Text = result.StackHits.Count == 0
                 ? (string.IsNullOrWhiteSpace(result.KernelReaderNote)
-                    ? "No kernel stack frame could be mapped onto a recorded driver."
+                    ? Loc.T("No kernel stack frame could be mapped onto a recorded driver.")
                     : result.KernelReaderNote)
-                : "Kernel stack: " + string.Join("  →  ", result.StackHits.Take(8).Select(hit => hit.Text));
+                : Loc.T("Kernel stack: ") + string.Join("  →  ", result.StackHits.Take(8).Select(hit => hit.Text));
         }
 
         CrashModuleName.Text = result.FaultingModuleText;
@@ -510,7 +511,7 @@ public partial class CrashFixView : UserControl
         CrashModulePath.Visibility = string.IsNullOrWhiteSpace(result.FaultingModulePath)
             ? Visibility.Collapsed
             : Visibility.Visible;
-        CrashModuleOffset.Text = "Offset: " + result.ModuleOffsetText +
+        CrashModuleOffset.Text = Loc.T("Offset: ") + result.ModuleOffsetText +
             "\nInstruction: " + (result.ExceptionAddress is ulong instruction ? "0x" + instruction.ToString("X") : "—") +
             "\nAccessed memory: " + result.AccessAddressText;
         CrashModuleArch.Text = result.ModuleToDisplayArchitecture();
@@ -551,18 +552,18 @@ public partial class CrashFixView : UserControl
 
         (string Text, Brush Brush) state = faulting switch
         {
-            null => ("NOT RECORDED", (Brush)FindResource("TextMutedBrush")),
-            { IsDiskIdentityVerified: false } => ("IDENTITY UNVERIFIED", (Brush)FindResource("AccentAmberBrush")),
-            { FileExists: false } => ("NOT ON DISK", (Brush)FindResource("AccentRoseBrush")),
-            { FileSizeBytes: 0 } => ("CORRUPT", (Brush)FindResource("AccentRoseBrush")),
-            { IsValidImage: false } => ("INVALID IMAGE", (Brush)FindResource("AccentRoseBrush")),
+            null => (Loc.T("NOT RECORDED"), (Brush)FindResource("TextMutedBrush")),
+            { IsDiskIdentityVerified: false } => (Loc.T("IDENTITY UNVERIFIED"), (Brush)FindResource("AccentAmberBrush")),
+            { FileExists: false } => (Loc.T("NOT ON DISK"), (Brush)FindResource("AccentRoseBrush")),
+            { FileSizeBytes: 0 } => (Loc.T("CORRUPT"), (Brush)FindResource("AccentRoseBrush")),
+            { IsValidImage: false } => (Loc.T("INVALID IMAGE"), (Brush)FindResource("AccentRoseBrush")),
             _ when faulting.Architecture != PeArchitecture.Unknown &&
                    result.ProcessArchitecture != PeArchitecture.Unknown &&
                    faulting.Architecture != result.ProcessArchitecture
-                => ("ARCH MISMATCH", (Brush)FindResource("AccentRoseBrush")),
-            { IsLocalOverlay: true } => ("LOCAL OVERLAY", (Brush)FindResource("AccentAmberBrush")),
-            { IsSystemModule: true } => ("SYSTEM MODULE", (Brush)FindResource("AccentAmberBrush")),
-            _ => ("VALIDATED", (Brush)FindResource("AccentEmeraldBrush"))
+                => (Loc.T("ARCH MISMATCH"), (Brush)FindResource("AccentRoseBrush")),
+            { IsLocalOverlay: true } => (Loc.T("LOCAL OVERLAY"), (Brush)FindResource("AccentAmberBrush")),
+            { IsSystemModule: true } => (Loc.T("SYSTEM MODULE"), (Brush)FindResource("AccentAmberBrush")),
+            _ => (Loc.T("VALIDATED"), (Brush)FindResource("AccentEmeraldBrush"))
         };
 
         CrashModuleStateBadge.BorderBrush = state.Brush;
@@ -634,11 +635,11 @@ public partial class CrashFixView : UserControl
         try
         {
             Clipboard.SetText(CrashReportService.BuildTextReport(_result));
-            ToastRequested?.Invoke("Crash report copied to the clipboard.", StatusKind.Success);
+            ToastRequested?.Invoke(Loc.T("Crash report copied to the clipboard."), StatusKind.Success);
         }
         catch (Exception ex)
         {
-            ToastRequested?.Invoke("Could not copy the report: " + ex.Message, StatusKind.Error);
+            ToastRequested?.Invoke(Loc.T("Could not copy the report: ") + ex.Message, StatusKind.Error);
         }
     }
 
@@ -651,7 +652,7 @@ public partial class CrashFixView : UserControl
 
         var dialog = new SaveFileDialog
         {
-            Title = "Export crash report",
+            Title = Loc.T("Export crash report"),
             Filter = "Text report (*.txt)|*.txt|JSON report (*.json)|*.json",
             FileName = DiagnosticReportService.BuildSuggestedFileName(
                 "CoreFixKit_CrashFix",
@@ -675,11 +676,11 @@ public partial class CrashFixView : UserControl
                 : CrashReportService.BuildTextReport(_result);
 
             File.WriteAllText(dialog.FileName, content, new UTF8Encoding(false));
-            ToastRequested?.Invoke("Crash report exported.", StatusKind.Success);
+            ToastRequested?.Invoke(Loc.T("Crash report exported."), StatusKind.Success);
         }
         catch (Exception ex)
         {
-            ToastRequested?.Invoke("Export failed: " + ex.Message, StatusKind.Error);
+            ToastRequested?.Invoke(Loc.T("Export failed: ") + ex.Message, StatusKind.Error);
         }
     }
 }
@@ -709,12 +710,12 @@ file static class CrashAnalysisPresentationExtensions
         {
             if (result.IsKernelDump)
             {
-                return "The dump did not attribute the faulting address to a loaded driver.";
+                return Loc.T("The dump did not attribute the faulting address to a loaded driver.");
             }
 
             return result.Source == CrashSourceKind.LiveMonitor
                 ? "A live launch cannot report a faulting module: Windows only records it in a .wer report or a minidump."
-                : "The crash record does not name a faulting module.";
+                : Loc.T("The crash record does not name a faulting module.");
         }
 
         string evidence = module.EvidenceText;

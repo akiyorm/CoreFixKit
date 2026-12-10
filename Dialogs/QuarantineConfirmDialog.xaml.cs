@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using WhyCantIDelete.Services.Localization;
 
 namespace WhyCantIDelete.Dialogs;
 
@@ -13,7 +14,7 @@ public partial class QuarantineConfirmDialog : Window
         InitializeComponent();
 
         string safePath = filePath?.Trim() ?? string.Empty;
-        string name = string.IsNullOrWhiteSpace(safePath) ? "Unknown file" : Path.GetFileName(safePath);
+        string name = string.IsNullOrWhiteSpace(safePath) ? Loc.T("Unknown file") : Path.GetFileName(safePath);
 
         FileNameText.Text = name;
         PathText.Text = safePath;
