@@ -163,7 +163,7 @@
                                        FontSize="11"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
 
-                            <StackPanel x:Name="OrbActions"
+                            <WrapPanel x:Name="OrbActions"
                                         Orientation="Horizontal"
                                         HorizontalAlignment="Center"
                                         Margin="0,12,0,0">
@@ -202,7 +202,15 @@
                                         VerticalAlignment="Center"
                                         Visibility="Collapsed"
                                         Click="HomeDeletePermanent_Click" />
-                            </StackPanel>
+
+                                <Button x:Name="OrbMoveButton"
+                                        Content="{loc:T &quot;Rename / Move&quot;}"
+                                        Style="{StaticResource LinkButton}"
+                                        Margin="10,0,0,0"
+                                        VerticalAlignment="Center"
+                                        Visibility="{Binding HasTarget, Converter={StaticResource BoolToVis}}"
+                                        Click="HomeMove_Click" />
+                            </WrapPanel>
 
                             <Border x:Name="HomeTargetChip"
                                     Margin="0,12,0,0"
@@ -361,6 +369,12 @@
                                                Foreground="{StaticResource TextMutedBrush}"
                                                TextTrimming="CharacterEllipsis"
                                                ToolTip="{Binding TargetPath}" />
+                                    <TextBlock Text="{Binding ScanMetaText}"
+                                               Margin="0,3,0,0"
+                                               FontSize="8.5"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding ScanMetaText}" />
                                 </StackPanel>
 
                                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -370,6 +384,23 @@
                                                    FontWeight="Bold"
                                                    Foreground="{StaticResource AmberTextBrush}" />
                                     </Border>
+
+                                    <Button Style="{StaticResource IconButton}"
+                                            Width="28"
+                                            Height="28"
+                                            Margin="4,0,0,0"
+                                            ToolTip="{loc:T &quot;View scan evidence&quot;}"
+                                            Click="EvidenceOpen_Click">
+                                        <Viewbox Width="13" Height="13">
+                                            <Path Data="M6,2 H14 L19,7 V22 H6 Z M14,2 V7 H19 M9,12 H16 M9,16 H16 M9,20 H13"
+                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                  StrokeThickness="1.6"
+                                                  StrokeLineJoin="Round"
+                                                  StrokeStartLineCap="Round"
+                                                  StrokeEndLineCap="Round"
+                                                  Fill="Transparent" />
+                                        </Viewbox>
+                                    </Button>
 
                                     <Button Style="{StaticResource IconButton}"
                                             Width="28"
@@ -739,6 +770,147 @@
                                 </StackPanel>
                             </StackPanel>
                         </ScrollViewer>
+                    </Grid>
+
+                    <!-- PAGE 4: SCAN EVIDENCE -->
+                    <Grid x:Name="PageEvidence" Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <Border Grid.Row="0" Style="{StaticResource Card}" Margin="16,4,16,10" Padding="12,10">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <Border Width="38" Height="38" CornerRadius="11" Background="#16233A"
+                                        BorderBrush="#2A4A78" BorderThickness="1">
+                                    <Viewbox Width="18" Height="18">
+                                        <Path Data="M6,2 H14 L19,7 V22 H6 Z M14,2 V7 H19 M9,12 H16 M9,16 H16 M9,20 H13"
+                                              Stroke="{StaticResource BlueTextBrush}"
+                                              StrokeThickness="1.6"
+                                              StrokeLineJoin="Round"
+                                              StrokeStartLineCap="Round"
+                                              StrokeEndLineCap="Round"
+                                              Fill="Transparent" />
+                                    </Viewbox>
+                                </Border>
+
+                                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:T &quot;Scan Evidence&quot;}"
+                                               FontSize="12.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}" />
+                                    <TextBlock Text="{Binding EvidenceScaleText}"
+                                               Margin="0,2,0,0"
+                                               FontSize="9.5"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <ScrollViewer Grid.Row="1"
+                                      Margin="16,0,10,0"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel>
+                                <Border Style="{StaticResource Card}" Padding="12">
+                                    <StackPanel>
+                                        <TextBlock Text="{loc:T &quot;VERDICT&quot;}" Style="{StaticResource EvidenceLabel}" />
+                                        <TextBlock Text="{Binding EvidenceVerdictText}" Style="{StaticResource EvidenceValue}" Margin="0,0,0,10" />
+
+                                        <TextBlock Text="{loc:T &quot;TARGET&quot;}" Style="{StaticResource EvidenceLabel}" />
+                                        <TextBlock Text="{Binding TargetPath}"
+                                                   Style="{StaticResource EvidenceValue}"
+                                                   FontFamily="Cascadia Mono, Consolas"
+                                                   FontSize="10"
+                                                   Margin="0,0,0,10" />
+
+                                        <TextBlock Text="{loc:T &quot;READ ACCESS PROBE&quot;}" Style="{StaticResource EvidenceLabel}" />
+                                        <TextBlock Text="{Binding EvidenceReadText}" Style="{StaticResource EvidenceValue}" Margin="0,0,0,10" />
+
+                                        <TextBlock Text="{loc:T &quot;DELETE ACCESS PROBE&quot;}" Style="{StaticResource EvidenceLabel}" />
+                                        <TextBlock Text="{Binding EvidenceDeleteText}" Style="{StaticResource EvidenceValue}" />
+                                    </StackPanel>
+                                </Border>
+
+                                <TextBlock Text="{loc:T &quot;SCAN LAYERS&quot;}"
+                                           Style="{StaticResource GroupHeading}"
+                                           Margin="4,14,4,7" />
+
+                                <Border Style="{StaticResource Card}" Padding="12">
+                                    <TextBlock Text="{Binding EvidenceLayersText}"
+                                               FontFamily="Cascadia Mono, Consolas"
+                                               FontSize="10.5"
+                                               LineHeight="18"
+                                               Foreground="{StaticResource TextPrimaryBrush}" />
+                                </Border>
+
+                                <TextBlock Text="{loc:T &quot;LOCK OWNERS&quot;}"
+                                           Style="{StaticResource GroupHeading}"
+                                           Margin="4,14,4,7" />
+
+                                <ItemsControl ItemsSource="{Binding Locks}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource Card}" Padding="11" Margin="0,0,0,6">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding DisplayName}"
+                                                               FontSize="11.5"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                                               TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding SessionPidText}"
+                                                               Margin="0,2,0,0"
+                                                               FontSize="9.5"
+                                                               Foreground="{StaticResource TextSecondaryBrush}" />
+                                                    <TextBlock Text="{Binding EvidenceRowText}"
+                                                               Margin="0,4,0,0"
+                                                               FontSize="9.5"
+                                                               TextWrapping="Wrap"
+                                                               Foreground="{StaticResource TextMutedBrush}" />
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <TextBlock Text="{loc:T &quot;WARNINGS&quot;}"
+                                           Style="{StaticResource GroupHeading}"
+                                           Margin="4,14,4,7" />
+
+                                <Border Style="{StaticResource Card}" Padding="12" Margin="0,0,0,10">
+                                    <TextBlock Text="{Binding EvidenceWarningsText}"
+                                               FontSize="10.5"
+                                               LineHeight="16"
+                                               TextWrapping="Wrap"
+                                               Foreground="{StaticResource TextSecondaryBrush}" />
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <Border Grid.Row="2"
+                                Background="{StaticResource BgPrimaryBrush}"
+                                BorderBrush="{StaticResource BorderBrush}"
+                                BorderThickness="0,1,0,0"
+                                Padding="16,10,16,12">
+                            <StackPanel>
+                                <Button Style="{StaticResource PrimaryPill}"
+                                        Content="{loc:T &quot;Copy Evidence&quot;}"
+                                        Height="36"
+                                        Click="CopyEvidence_Click" />
+                                <Button Style="{StaticResource LinkButton}"
+                                        Content="{loc:T &quot;Back&quot;}"
+                                        HorizontalAlignment="Center"
+                                        Margin="0,8,0,0"
+                                        Click="EvidenceBack_Click" />
+                            </StackPanel>
+                        </Border>
                     </Grid>
     </Grid>
 </UserControl>

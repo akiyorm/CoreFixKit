@@ -179,6 +179,13 @@
                                             <Button Grid.Column="1" Content="{loc:T &quot;Launch &amp; Monitor&quot;}" Style="{StaticResource GhostButton}" Height="34" Padding="10,0" Click="CoreLaunch_Click" />
                                         </Grid>
                                         <TextBlock x:Name="CoreStatusText" Margin="0,6,0,10" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                        <TextBlock x:Name="CoreSearchOrderText"
+                                                   Margin="0,0,0,10"
+                                                   FontFamily="Cascadia Mono, Consolas"
+                                                   FontSize="9"
+                                                   LineHeight="14"
+                                                   TextWrapping="Wrap"
+                                                   Foreground="{StaticResource TextMutedBrush}" />
                                         <ItemsControl x:Name="CoreFindings">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
@@ -197,6 +204,13 @@
                                                             <StackPanel Grid.Row="0" Grid.Column="0" VerticalAlignment="Top">
                                                                 <TextBlock Text="{Binding DllName}" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" Foreground="{StaticResource TextPrimaryBrush}" />
                                                                 <TextBlock Text="{Binding DetailText}" Margin="0,3,0,0" TextWrapping="Wrap" FontSize="9" Foreground="{StaticResource TextSecondaryBrush}" />
+                                                                <TextBlock Text="{Binding ResolutionSourceText}"
+                                                                           Margin="0,2,0,0"
+                                                                           FontFamily="Cascadia Mono, Consolas"
+                                                                           FontSize="8.5"
+                                                                           TextTrimming="CharacterEllipsis"
+                                                                           ToolTip="{Binding ResolvedPath}"
+                                                                           Foreground="{StaticResource TextMutedBrush}" />
                                                                 <TextBlock Text="{Binding RemediationText}" Margin="0,3,0,0" TextWrapping="Wrap" FontSize="10" Foreground="{StaticResource AmberTextBrush}" Visibility="{Binding HasRuntime, Converter={StaticResource BoolToVis}}" />
                                                             </StackPanel>
 
@@ -279,6 +293,94 @@
                                                     Height="34"
                                                     Click="CoreExportReport_Click" />
                                         </Grid>
+                                    </StackPanel>
+                                </Border>
+
+                                <TextBlock Text="{loc:T &quot;DEPENDENCY TREE&quot;}" Style="{StaticResource GroupHeading}" Margin="4,14,4,7" />
+                                <Border Style="{StaticResource Card}" Padding="12">
+                                    <StackPanel>
+                                        <ScrollViewer MaxHeight="240"
+                                                      VerticalScrollBarVisibility="Auto"
+                                                      HorizontalScrollBarVisibility="Disabled">
+                                        <ItemsControl x:Name="CoreDependencyTree">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid Margin="{Binding Indent}" MinHeight="18">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Text="{Binding Text}"
+                                                                   FontFamily="Cascadia Mono, Consolas"
+                                                                   FontSize="9.5"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   ToolTip="{Binding Text}"
+                                                                   Foreground="{StaticResource TextPrimaryBrush}" />
+                                                        <TextBlock Grid.Column="1"
+                                                                   Text="{Binding StatusText}"
+                                                                   Margin="8,0,0,0"
+                                                                   FontSize="8"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{Binding StatusBrush}" />
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        </ScrollViewer>
+                                        <TextBlock x:Name="CoreDependencyTreeEmpty"
+                                                   Text="{loc:T &quot;Run an audit to build the dependency tree.&quot;}"
+                                                   FontSize="10"
+                                                   Foreground="{StaticResource TextMutedBrush}" />
+                                    </StackPanel>
+                                </Border>
+
+                                <TextBlock Text="{loc:T &quot;QUARANTINE&quot;}" Style="{StaticResource GroupHeading}" Margin="4,14,4,7" />
+                                <Border Style="{StaticResource Card}" Padding="12">
+                                    <StackPanel>
+                                        <TextBlock x:Name="CoreQuarantineEmpty"
+                                                   Text="{loc:T &quot;No quarantined DLL is stored for this folder.&quot;}"
+                                                   FontSize="10"
+                                                   TextWrapping="Wrap"
+                                                   Foreground="{StaticResource TextMutedBrush}" />
+                                        <ItemsControl x:Name="CoreQuarantineList">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Background="#101318" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="9" Padding="9" Margin="0,0,0,6">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel>
+                                                                <TextBlock Text="{Binding FileName}"
+                                                                           FontFamily="Cascadia Mono, Consolas"
+                                                                           FontSize="10.5"
+                                                                           TextTrimming="CharacterEllipsis"
+                                                                           Foreground="{StaticResource TextPrimaryBrush}" />
+                                                                <TextBlock Text="{Binding DetailText}"
+                                                                           Margin="0,3,0,0"
+                                                                           FontSize="9"
+                                                                           Foreground="{StaticResource TextSecondaryBrush}" />
+                                                                <TextBlock Text="{Binding OriginalPath}"
+                                                                           Margin="0,2,0,0"
+                                                                           FontFamily="Cascadia Mono, Consolas"
+                                                                           FontSize="8.5"
+                                                                           TextTrimming="CharacterEllipsis"
+                                                                           ToolTip="{Binding OriginalPath}"
+                                                                           Foreground="{StaticResource TextMutedBrush}" />
+                                                            </StackPanel>
+                                                            <Button Grid.Column="1"
+                                                                    Content="{loc:T &quot;Restore&quot;}"
+                                                                    Style="{StaticResource CardActionSecondaryButton}"
+                                                                    VerticalAlignment="Center"
+                                                                    Margin="8,0,0,0"
+                                                                    Tag="{Binding}"
+                                                                    Click="CoreRestoreEntry_Click" />
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
                                     </StackPanel>
                                 </Border>
 

@@ -756,6 +756,82 @@ public sealed class DependencyAuditService
         => FindLatestQuarantineBackup(originalDllPath) is not null;
 
     /// <summary>
+    /// Lists every backup file in the quarantine folder of one DLL directory. Each entry keeps the
+    /// link between the backup and the original path, so a restore never guesses the target.
+    /// </summary>
+    public static IReadOnlyList<QuarantineEntry> EnumerateQuarantine(string dllDirectory)
+    {
+        var entries = new List<QuarantineEntry>();
+
+        try
+        {
+            if (string.IsNullOrWhiteSpace(dllDirectory))
+            {
+                return entries;
+            }
+
+            string quarantineDirectory = QuarantineDirectoryFor(dllDirectory);
+            if (!Directory.Exists(quarantineDirectory))
+            {
+                return entries;
+            }
+
+            string originalDirectory = Path.GetDirectoryName(Path.GetFullPath(quarantineDirectory)) ?? dllDirectory;
+
+            foreach (string backupPath in Directory.EnumerateFiles(quarantineDirectory, "*.bak", SearchOption.TopDirectoryOnly))
+            {
+                try
+                {
+                    string backupName = Path.GetFileName(backupPath);
+                    string stem = backupName.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)
+                        ? backupName[..^4]
+                        : backupName;
+
+                    // QuarantineBadDll writes "<file name>.<yyyyMMdd_HHmmss_...>.bak".
+                    // Keep the original file name exactly, including its own dots.
+                    var match = System.Text.RegularExpressions.Regex.Match(
+                        stem, @"^(?<name>.+)\.(?<stamp>\d{8}_\d{6}[0-9A-Za-z_]*)$");
+
+                    string originalName = match.Success ? match.Groups["name"].Value : stem;
+
+                    if (string.IsNullOrWhiteSpace(originalName) ||
+                        string.Equals(Path.GetExtension(originalName), "bak", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var info = new FileInfo(backupPath);
+
+                    entries.Add(new QuarantineEntry
+                    {
+                        BackupPath = backupPath,
+                        OriginalPath = Path.Combine(originalDirectory, originalName),
+                        SizeBytes = info.Length,
+                        CapturedUtc = info.LastWriteTimeUtc
+                    });
+                }
+                catch (IOException)
+                {
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+
+        return entries
+            .OrderByDescending(entry => entry.CapturedUtc)
+            .ThenBy(entry => entry.FileName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>
     /// Restores the most recent &lt;DllName&gt;.&lt;timestamp&gt;.bak from the quarantine folder back to
     /// its original path. Refuses to overwrite an existing file so a newer, healthy DLL is
     /// never destroyed.
@@ -979,6 +1055,18 @@ public sealed class DependencyAuditService
             {
                 finding.IsResolutionUnverified = true;
                 finding.Guidance = "One or more forwarder chains require an unavailable API Set mapping, contain a cycle, or exceed the verification limit.";
+                continue;
+            }
+
+            // Ordinal imports carry no name, and ordinals are build-specific. A number that is
+            // absent from a system module is therefore unverified evidence, not an incompatible
+            // image. An application-local DLL keeps the strict check below.
+            if (importRef.IsOrdinal && !finding.IsLocalFile)
+            {
+                finding.IsResolutionUnverified = true;
+                finding.Guidance = "Ordinal #" + importRef.Ordinal +
+                    " is not exported by the resolved system module. Ordinals are build-specific, " +
+                    "so this import stays unverified instead of incompatible.";
                 continue;
             }
             string label = importRef.Symbol ?? "#" + importRef.Ordinal;

@@ -1,4 +1,5 @@
-﻿using System.Net.Http;
+﻿using System.IO;
+using System.Net.Http;
 using System.Reflection;
 using System.Text.Json;
 using WhyCantIDelete.Services.Localization;
@@ -19,6 +20,9 @@ public sealed class UpdateCheckResult
     public string LatestVersion { get; init; } = string.Empty;
 
     public string? ReleaseUrl { get; init; }
+
+    /// <summary>Direct download address of the release installer, when the release has one.</summary>
+    public string? DownloadUrl { get; init; }
 
     public string? Notes { get; init; }
 
@@ -79,6 +83,8 @@ public sealed class UpdateService
                 ? bodyElement.GetString() ?? string.Empty
                 : string.Empty;
 
+            string downloadUrl = ReadInstallerAssetUrl(root);
+
             string latest = tag.TrimStart('v', 'V');
 
             int? comparison = CompareReleaseVersions(latest, current);
@@ -92,6 +98,7 @@ public sealed class UpdateService
                 CurrentVersion = current,
                 LatestVersion = string.IsNullOrWhiteSpace(latest) ? current : latest,
                 ReleaseUrl = string.IsNullOrWhiteSpace(releaseUrl) ? null : releaseUrl,
+                DownloadUrl = string.IsNullOrWhiteSpace(downloadUrl) ? null : downloadUrl,
                 Notes = string.IsNullOrWhiteSpace(notes) ? null : notes,
                 Summary = comparison is null
                     ? Loc.T("Update status unknown: a release version could not be compared.")
@@ -114,6 +121,133 @@ public sealed class UpdateService
                 Summary = Loc.T("Update check failed: ") + ex.Message
             };
         }
+    }
+
+    /// <summary>
+    /// Picks the installer asset of a release. A file name that contains "setup" wins over any
+    /// other executable, so the check never downloads a helper tool by accident.
+    /// </summary>
+    private static string ReadInstallerAssetUrl(JsonElement root)
+    {
+        if (!root.TryGetProperty("assets", out JsonElement assets) ||
+            assets.ValueKind != JsonValueKind.Array)
+        {
+            return string.Empty;
+        }
+
+        string firstExecutable = string.Empty;
+
+        foreach (JsonElement asset in assets.EnumerateArray())
+        {
+            if (asset.ValueKind != JsonValueKind.Object ||
+                !asset.TryGetProperty("name", out JsonElement nameElement) ||
+                !asset.TryGetProperty("browser_download_url", out JsonElement urlElement))
+            {
+                continue;
+            }
+
+            string assetName = nameElement.GetString() ?? string.Empty;
+            string assetUrl = urlElement.GetString() ?? string.Empty;
+
+            if (assetUrl.Length == 0 ||
+                !assetName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                !Uri.TryCreate(assetUrl, UriKind.Absolute, out Uri? assetUri) ||
+                assetUri.Scheme != Uri.UriSchemeHttps)
+            {
+                continue;
+            }
+
+            if (assetName.Contains("setup", StringComparison.OrdinalIgnoreCase))
+            {
+                return assetUrl;
+            }
+
+            if (firstExecutable.Length == 0)
+            {
+                firstExecutable = assetUrl;
+            }
+        }
+
+        return firstExecutable;
+    }
+
+    /// <summary>
+    /// Downloads the release installer into the staging folder. The size is bounded, the address
+    /// must be HTTPS, and the caller receives the fraction completed.
+    /// </summary>
+    public async Task<string> DownloadInstallerAsync(
+        string url,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) ||
+            uri.Scheme != Uri.UriSchemeHttps)
+        {
+            throw new InvalidOperationException(Loc.T("The update download address is not valid."));
+        }
+
+        string name = Path.GetFileName(uri.LocalPath);
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            name = "CoreFixKit-setup.exe";
+        }
+
+        foreach (char invalid in Path.GetInvalidFileNameChars())
+        {
+            name = name.Replace(invalid, '_');
+        }
+
+        UpdateInstaller.ClearStaging();
+        Directory.CreateDirectory(UpdateInstaller.StagingDirectory);
+        string targetPath = Path.Combine(UpdateInstaller.StagingDirectory, name);
+
+        using HttpResponseMessage response = await Client
+            .GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException(
+                Loc.Format("The update download failed (HTTP {0}).", (int)response.StatusCode));
+        }
+
+        long? declaredLength = response.Content.Headers.ContentLength;
+        if (declaredLength > UpdateInstaller.MaxInstallerBytes)
+        {
+            throw new InvalidOperationException(Loc.T("The update file is larger than expected."));
+        }
+
+        await using Stream source = await response.Content
+            .ReadAsStreamAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        await using var file = new FileStream(
+            targetPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+
+        byte[] buffer = new byte[81920];
+        long received = 0;
+        int read;
+
+        while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            received += read;
+
+            if (received > UpdateInstaller.MaxInstallerBytes)
+            {
+                throw new InvalidOperationException(Loc.T("The update file is larger than expected."));
+            }
+
+            await file.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+
+            if (declaredLength > 0)
+            {
+                progress?.Report(Math.Min(1d, (double)received / declaredLength.Value));
+            }
+        }
+
+        progress?.Report(1d);
+
+        return targetPath;
     }
 
     internal static int? CompareReleaseVersions(string left, string right)

@@ -272,6 +272,10 @@ public sealed class HandleCloser
                         {
                             rejection = $"skipped (handle ID was reused for unrelated file '{resolvedPath}')";
                         }
+                        else if (!MatchesCapturedIdentity(probeHandle, sourceHandle, info, out string identityDetail))
+                        {
+                            rejection = "skipped (file identity check failed: " + identityDetail + ")";
+                        }
                         else
                         {
                             rejection = null;
@@ -461,7 +465,7 @@ public sealed class HandleCloser
     {
         if (lockedFiles.Count == 0)
         {
-            return true;
+            return false;
         }
 
         string candidate = NormalizeWin32Path(resolvedPath)
@@ -477,19 +481,55 @@ public sealed class HandleCloser
             string locked = NormalizeWin32Path(rawLocked)
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
+            // Exact match only. LockedFiles also holds working directories and module paths,
+            // so a directory prefix would accept a handle to an unrelated child object.
             if (string.Equals(candidate, locked, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-
-            string dirPrefix = locked + Path.DirectorySeparatorChar;
-            if (candidate.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Compares the probe handle's volume/file-index identity with the identity captured for
+    /// that handle during the scan. A missing capture or an unreadable identity blocks the close.
+    /// </summary>
+    private static bool MatchesCapturedIdentity(
+        IntPtr probeHandle,
+        IntPtr sourceHandle,
+        LockedProcessInfo info,
+        out string detail)
+    {
+        HandleFileIdentity? captured = info.HandleIdentities
+            .FirstOrDefault(entry => entry.Handle == sourceHandle);
+
+        if (captured is null)
+        {
+            detail = "no volume/file-index identity was captured at scan time";
+            return false;
+        }
+
+        if (!NativeMethods.GetFileInformationByHandle(
+                probeHandle, out NativeMethods.BY_HANDLE_FILE_INFORMATION observed))
+        {
+            detail = "the handle identity could not be read";
+            return false;
+        }
+
+        if (!captured.Matches(
+                observed.VolumeSerialNumber,
+                observed.FileIndexHigh,
+                observed.FileIndexLow))
+        {
+            detail = "expected " + captured.Describe() + ", observed " +
+                $"{observed.VolumeSerialNumber:X8}:{observed.FileIndexHigh:X8}{observed.FileIndexLow:X8}";
+            return false;
+        }
+
+        detail = string.Empty;
+        return true;
     }
 
     private static OperationOutcome? ValidateProcessIdentity(LockedProcessInfo info)

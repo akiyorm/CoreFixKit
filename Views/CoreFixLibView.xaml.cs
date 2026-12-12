@@ -199,6 +199,9 @@ public partial class CoreFixLibView : UserControl
                 string.Equals(c.FullPath, result.TargetExecutable, StringComparison.OrdinalIgnoreCase));
 
             UpdateCoreReportActionsVisibility();
+            RefreshDependencyTree(result);
+            RefreshQuarantine(result);
+            CoreSearchOrderText.Text = BuildSearchOrder(result);
 
             if (!result.Success || result.TargetImage is null)
             {
@@ -235,6 +238,167 @@ public partial class CoreFixLibView : UserControl
                 RefreshWatchlist();
             }
         }
+    }
+
+    // ------------------------------------------------------------------ dependency tree & quarantine
+
+    /// <summary>
+    /// Builds an indented tree from the recorded import edges. A module is shown once even when
+    /// several parents require it; a visited set stops an import cycle from looping.
+    /// </summary>
+    private static List<DependencyTreeRow> BuildDependencyTree(DependencyAuditResult result)
+    {
+        var rows = new List<DependencyTreeRow>();
+
+        if (result.Findings.Count == 0)
+        {
+            return rows;
+        }
+
+        string root = Path.GetFileName(result.TargetExecutable);
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            root = "Target";
+        }
+
+        rows.Add(new DependencyTreeRow
+        {
+            Text = root,
+            Depth = 0,
+            StatusText = result.TargetImage?.ArchitectureText ?? string.Empty
+        });
+
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { root };
+
+        void Walk(string parent, int depth)
+        {
+            if (depth >= 6)
+            {
+                return;
+            }
+
+            IEnumerable<DependencyFinding> children = result.Findings
+                .Where(finding => finding.RequiredBy.Contains(parent))
+                .OrderBy(finding => finding.DllName, StringComparer.OrdinalIgnoreCase);
+
+            if (depth == 0 && !children.Any())
+            {
+                children = result.Findings
+                    .Where(finding => finding.RequiredBy.Count == 0)
+                    .OrderBy(finding => finding.DllName, StringComparer.OrdinalIgnoreCase);
+            }
+
+            foreach (DependencyFinding child in children.ToList())
+            {
+                if (!visited.Add(child.DllName))
+                {
+                    continue;
+                }
+
+                rows.Add(new DependencyTreeRow
+                {
+                    Text = child.DllName,
+                    Depth = depth + 1,
+                    StatusText = child.StatusText,
+                    StatusBrush = child.StatusBrush
+                });
+
+                Walk(child.DllName, depth + 1);
+            }
+        }
+
+        Walk(root, 0);
+        return rows;
+    }
+
+    private void RefreshDependencyTree(DependencyAuditResult result)
+    {
+        var rows = BuildDependencyTree(result);
+        CoreDependencyTree.ItemsSource = rows;
+        CoreDependencyTreeEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void RefreshQuarantine(DependencyAuditResult? result)
+    {
+        string? directory = null;
+
+        if (!string.IsNullOrWhiteSpace(result?.InputPath))
+        {
+            directory = result.InputIsDirectory
+                ? result.InputPath
+                : Path.GetDirectoryName(result.TargetExecutable);
+        }
+
+        IReadOnlyList<QuarantineEntry> entries = string.IsNullOrWhiteSpace(directory)
+            ? Array.Empty<QuarantineEntry>()
+            : DependencyAuditService.EnumerateQuarantine(directory!);
+
+        CoreQuarantineList.ItemsSource = entries;
+        CoreQuarantineEmpty.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void CoreRestoreEntry_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: QuarantineEntry entry })
+        {
+            return;
+        }
+
+        OperationOutcome outcome = DependencyAuditService.RestoreQuarantinedDll(entry.OriginalPath, entry.BackupPath);
+        ToastRequested?.Invoke(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
+
+        DependencyAuditResult? result = _coreResult;
+        if (result is not null)
+        {
+            RefreshQuarantine(result);
+
+            if (outcome.Success)
+            {
+                await AuditCoreAsync(result.InputPath, result.TargetExecutable);
+            }
+        }
+    }
+
+    /// <summary>The static resolution order this audit models for the selected target.</summary>
+    private static string BuildSearchOrder(DependencyAuditResult result)
+    {
+        var lines = new List<string>();
+
+        string appDirectory = result.InputIsDirectory
+            ? result.InputPath
+            : Path.GetDirectoryName(result.TargetExecutable) ?? string.Empty;
+
+        lines.Add("1. App folder: " + appDirectory);
+
+        try
+        {
+            lines.Add("2. System folder: " + Environment.SystemDirectory);
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            string windowsDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            if (!string.IsNullOrWhiteSpace(windowsDirectory))
+            {
+                lines.Add("3. Windows folder: " + windowsDirectory);
+            }
+        }
+        catch
+        {
+        }
+
+        string? path = Environment.GetEnvironmentVariable("PATH");
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            string[] entries = path.Split(';', StringSplitOptions.RemoveEmptyEntries);
+            string suffix = entries.Length > 4 ? $" (+{entries.Length - 4} more)" : string.Empty;
+            lines.Add("4. PATH: " + string.Join("; ", entries.Take(4)) + suffix);
+        }
+
+        return string.Join(Environment.NewLine, lines);
     }
 
     // ------------------------------------------------------------------ watchlist
@@ -374,6 +538,11 @@ public partial class CoreFixLibView : UserControl
         CoreExecutableSelector.Visibility = Visibility.Collapsed;
         CoreFindings.ItemsSource = null;
         CoreRuntimeList.ItemsSource = null;
+        CoreDependencyTree.ItemsSource = null;
+        CoreDependencyTreeEmpty.Visibility = Visibility.Visible;
+        CoreQuarantineList.ItemsSource = null;
+        CoreQuarantineEmpty.Visibility = Visibility.Visible;
+        CoreSearchOrderText.Text = string.Empty;
         CoreLaunchCard.Visibility = Visibility.Collapsed;
         UpdateCoreReportActionsVisibility();
         await TransitionToCoreIdleAsync();

@@ -85,6 +85,16 @@ public sealed class RuntimeInstallerService
 
         if (package.PackageId is not ("vc2005" or "vc2008" or "vc2010" or "vc2012" or "vc2013" or "vc2015plus" or "dotnet8-desktop"))
             return Fail(progress, "This package has no configured installer publisher policy.");
+
+        // Without a pinned digest the downloaded build cannot be compared with the exact bytes
+        // this catalog ships for; refuse instead of silently skipping the check.
+        if (!HasPinnedDigest(package))
+        {
+            return Fail(
+                progress,
+                "This package has no pinned SHA-256 digest, so its exact build cannot be verified. " +
+                "Automated installation was blocked; use the official download page instead.");
+        }
         if (!Uri.TryCreate(package.DirectDownloadUrl, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps)
             return Fail(progress, "An HTTPS installer URL is required.");
 
@@ -150,6 +160,17 @@ public sealed class RuntimeInstallerService
             });
 
             InstallerIntegrityResult integrity = InstallerIntegrity.Verify(installerPath);
+
+            // A pinned digest for a fixed vendor build is compared before any process creation.
+            if (!string.IsNullOrWhiteSpace(package.ExpectedSha256) &&
+                !string.Equals(package.ExpectedSha256.Trim(), integrity.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                return Fail(
+                    progress,
+                    "The installer SHA-256 does not match the pinned digest for this package. Expected " +
+                    package.ExpectedSha256.Trim() + ", observed " + integrity.Sha256 +
+                    ". Nothing was executed.");
+            }
 
             if (!InstallerIntegrity.IsAcceptable(integrity) ||
                 !string.Equals(integrity.SignerCommonName, "Microsoft Corporation", StringComparison.Ordinal))
@@ -351,6 +372,10 @@ public sealed class RuntimeInstallerService
         _ => OperationOutcome.Fail(
             "Installer exited with code " + exitCode + " (0x" + exitCode.ToString("X") + ").")
     };
+
+    /// <summary>True when the package carries a pinned digest; automation is refused otherwise.</summary>
+    internal static bool HasPinnedDigest(RuntimePackageSpec package)
+        => !string.IsNullOrWhiteSpace(package.ExpectedSha256);
 
     private static OperationOutcome Fail(IProgress<RuntimeInstallProgress>? progress, string message)
     {

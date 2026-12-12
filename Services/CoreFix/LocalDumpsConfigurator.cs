@@ -236,8 +236,10 @@ public static class LocalDumpsConfigurator
                 using (RegistryKey? key = Registry.LocalMachine.OpenSubKey(GlobalKeyPath))
                 {
                     if (key is null || key.ValueCount != 0 || key.SubKeyCount != 0)
+                    {
                         NotifyConfigurationChanged();
                         return OperationOutcome.Ok("CoreFixKit's dump settings removed. Other WER configuration was preserved.");
+                    }
                 }
                 // DeleteSubKey refuses a key containing application-specific subkeys.
                 Registry.LocalMachine.DeleteSubKey(GlobalKeyPath, throwOnMissingSubKey: false);

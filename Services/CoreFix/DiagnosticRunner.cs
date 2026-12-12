@@ -193,7 +193,12 @@ public static class DiagnosticRunner
     {
         if (string.IsNullOrWhiteSpace(executablePath))
         {
-            Write(new { success = false, error = "Usage: CoreFixKit.exe --monitor-exit <executable>" });
+            Write(new
+            {
+                schemaVersion = CoreFixSchema.Version,
+                success = false,
+                error = "Usage: CoreFixKit.exe --monitor-exit <executable>"
+            });
             return 1;
         }
 
@@ -207,6 +212,7 @@ public static class DiagnosticRunner
 
             Write(new
             {
+                schemaVersion = CoreFixSchema.Version,
                 success = result.Started && result.Error is null,
                 executablePath = result.ExecutablePath,
                 exitCode = result.ExitCode,
@@ -224,7 +230,12 @@ public static class DiagnosticRunner
         }
         catch (Exception ex)
         {
-            Write(new { success = false, error = ex.GetType().Name + ": " + ex.Message });
+            Write(new
+            {
+                schemaVersion = CoreFixSchema.Version,
+                success = false,
+                error = ex.GetType().Name + ": " + ex.Message
+            });
             return 1;
         }
     }

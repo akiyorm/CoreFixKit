@@ -636,12 +636,78 @@
                     <!-- Primary bottom dock -->
                     <Grid Grid.Row="0" Visibility="Collapsed" />
 
+                    <!-- Top notices share one stack: a new release, then the standard-user notice -->
+                    <StackPanel Panel.ZIndex="30"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Top"
+                                Margin="12,10,12,0">
+
+                    <!-- New-release notice: a start-up check found a newer version -->
+                    <Border x:Name="UpdateBanner"
+                            Margin="0,0,0,8"
+                            Padding="10,7,5,7"
+                            MaxWidth="560"
+                            CornerRadius="10"
+                            Background="#F21C2028"
+                            BorderBrush="#1E3A52"
+                            BorderThickness="1"
+                            Visibility="Collapsed"
+                            Opacity="0"
+                            RenderTransformOrigin="0.5,0">
+                        <Border.RenderTransform>
+                            <TranslateTransform x:Name="UpdateBannerSlide" Y="-64" />
+                        </Border.RenderTransform>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Viewbox Width="15" Height="15" Margin="0,1,8,0" VerticalAlignment="Top">
+                                <Path Data="M12,2 A10,10 0 1 0 12,22 A10,10 0 1 0 12,2 M12,7 V13 M12,16.4 V16.6"
+                                      Stroke="{StaticResource AccentBlueBrush}"
+                                      StrokeThickness="1.8"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      Fill="Transparent" />
+                            </Viewbox>
+                            <TextBlock x:Name="UpdateBannerText"
+                                       Grid.Column="1"
+                                       FontSize="10"
+                                       LineHeight="14"
+                                       TextWrapping="Wrap"
+                                       VerticalAlignment="Center"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                            <Button Grid.Column="2"
+                                    Content="{loc:T &quot;Download &amp; install&quot;}"
+                                    Style="{StaticResource LinkButton}"
+                                    Margin="8,0,0,0"
+                                    VerticalAlignment="Center"
+                                    Click="UpdateBannerInstall_Click" />
+                            <Button Grid.Column="3"
+                                    x:Name="UpdateBannerClose"
+                                    Style="{StaticResource IconButton}"
+                                    Width="18"
+                                    Height="18"
+                                    Margin="6,0,0,0"
+                                    VerticalAlignment="Top"
+                                    ToolTip="{loc:T &quot;Dismiss&quot;}"
+                                    Click="UpdateBannerDismiss_Click">
+                                <Viewbox Width="7" Height="7">
+                                    <Path Data="M2,2 L8,8 M8,2 L2,8"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1.4"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round" />
+                                </Viewbox>
+                            </Button>
+                        </Grid>
+                    </Border>
+
                     <!-- Standard-user notice: slides down a few seconds after launch -->
                     <Border x:Name="UserModeBanner"
-                            Panel.ZIndex="30"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Top"
-                            Margin="12,10,12,0"
+                            Margin="0"
                             Padding="10,7,5,7"
                             MaxWidth="560"
                             CornerRadius="10"
@@ -694,6 +760,7 @@
                             </Button>
                         </Grid>
                     </Border>
+                    </StackPanel>
 
                     <!-- Drag and drop overlay -->
                     <Border x:Name="DropOverlay"

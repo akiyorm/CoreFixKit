@@ -1,0 +1,43 @@
+### v0.3.7 (2026-12-12) - Major Update: Backend Arc, Bug Fixes and Faster Scans 
++ Added: Scan Evidence page: the last scan result, read probe, delete probe, scan layers, lock owners and warnings in one place, with Copy Evidence
++ Added: Quarantine management in CoreFixLib: the .corefix_quarantine backups are listed and one click restores a backup to its original path
++ Added: DLL resolution view: each finding shows the source and full path, plus the search order for the target
++ Added: Dependency Tree card: built from RequiredBy edges, with cycle guard, one row per module and depth limit 6
++ Added: Crash Trend card: a 14-day bar chart of daily crash counts from the crash journal
++ Added: Crash Sentinel Folders card: up to eight extra folders, saved to the user settings and watched by the sentinel
++ Added: Version notes that ship inside the assembly, with a Copy notes link
++ Added: Single update button: it only checks the channel, and turns into "Download & install" when a newer release exists
++ Added: Start-up update check: reads the channel once, never downloads by itself, and shows a blue "!" notice with Download & install
++ Added: Scan speed in the result header: elapsed time and files per second, shown only when at least 5 files were scanned
++ Added: Rename / Move link on the DeleteFix page for cross-volume moves
++ Added: Delete-sharing probe: a sharing violation is now reported apart from an access denied result
++ Added: Pinned SHA-256 for all fourteen runtime package downloads, plus a rule that refuses an install without a pinned hash
++ Added: Cross-volume copy now re-hashes every file before publishing and aborts on a mismatch
++ Added: Access result for SeDebugPrivilege is reported, and an Explorer registration failure is shown as a toast
+---
+~ Changed: Handle close is refused when the probed file identity cannot be read or does not match the scan record
+~ Changed: Path matching for handle close is exact only; folder and working-directory prefix matching was removed
+~ Changed: LocalDumps cleanup now deletes the empty key only, and keeps any other WER value or subkey
+~ Changed: --monitor-exit JSON responses now carry schemaVersion, with no field removed
+~ Changed: An ordinal import that a system DLL does not export is marked unverified instead of incompatible
+~ Changed: API set delay-load findings are no longer counted as problems; the unverified flag stays
+~ Changed: Runtime package links use versioned addresses so a pinned hash stays valid
+~ Changed: Deep-scan counters and layer time budgets were simplified back to two counters and two constants
+~ Changed: Version notes are shown inside the "What's new / about" card, for one version only, with no picker
+~ Changed: Markdown titles and separator lines are removed from the notes, so only the Added, Changed, Fixed and Removed items show
+~ Changed: The update notice comes 4 seconds after start-up, one second before the standard-user notice, and replaces it when a newer release exists
+~ Changed: The update notice and the standard-user notice share one stack, so they never overlap
+~ Changed: A newer release shows the notes published with that release instead of the embedded changelog
+~ Changed: Version notes entries became public so the notes box shows the version, not the class name
+~ Changed: Dependency tree is 240 pixels high in its own scroll area, and small quarantine files show their size in bytes
+~ Changed: The DeleteFix button row wraps instead of overflowing when the Rename / Move link is present
+~ Changed: Application, assembly, file and product versions to 0.3.7
+---
+- Fixed: DeleteFix scan no longer stalls on a stuck handle query; each probe runs in a bounded worker, a stuck query releases its slot, and the deep scan returns within 150 seconds
+- Fixed: Sentinel folder list now refreshes right after a folder is added
+- Fixed: Move is refused when the source or the target is a protected system path
+- Fixed: The cross-volume move no longer reports "cannot delete" wording instead of a move result
+- Fixed: Scan result now shows a deletion blocked by a sharing violation as its own status
+---
+- Removed: "Update now" link from the Updates page
+- Removed: Version picker from the version notes card

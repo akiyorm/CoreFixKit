@@ -87,6 +87,12 @@ public sealed class RuntimePackage
 
     public string? InstallerFileNameX64 { get; init; }
 
+    /// <summary>Pinned SHA-256 of the exact x86 installer build at <see cref="DirectDownloadUrlX86"/>.</summary>
+    public string? ExpectedSha256X86 { get; init; }
+
+    /// <summary>Pinned SHA-256 of the exact x64 installer build at <see cref="DirectDownloadUrlX64"/>.</summary>
+    public string? ExpectedSha256X64 { get; init; }
+
     /// <summary>Silent switches understood by the vendor installer.</summary>
     public string? SilentInstallArgs { get; init; }
 
@@ -117,6 +123,9 @@ public sealed class RuntimePackage
 
     public string? DirectDownloadUrl(PeArchitecture architecture)
         => architecture switch { PeArchitecture.X86 => DirectDownloadUrlX86, PeArchitecture.X64 => DirectDownloadUrlX64, _ => null };
+
+    public string? ExpectedSha256(PeArchitecture architecture)
+        => architecture switch { PeArchitecture.X86 => ExpectedSha256X86, PeArchitecture.X64 => ExpectedSha256X64, _ => null };
 
     public string? InstallerFileName(PeArchitecture architecture)
     {
@@ -149,6 +158,7 @@ public sealed class RuntimePackage
         InstallerFileName = InstallerFileName(architecture) ?? string.Empty,
         DirectDownloadUrl = DirectDownloadUrl(architecture),
         SilentInstallArgs = SilentInstallArgs,
+        ExpectedSha256 = ExpectedSha256(architecture),
         InfoOrManualUrl = InfoOrManualUrl
     };
 }
@@ -170,6 +180,13 @@ public sealed class RuntimePackageSpec
     public string? SilentInstallArgs { get; init; }
 
     public string? InfoOrManualUrl { get; init; }
+
+    /// <summary>
+    /// Pinned SHA-256 of the exact installer build. Automated installation requires this value:
+    /// a package without a pin is rejected before any download, and a downloaded file whose
+    /// digest differs from the pin is rejected before any process is created.
+    /// </summary>
+    public string? ExpectedSha256 { get; init; }
 
     public bool SupportsSilentInstall =>
         !string.IsNullOrWhiteSpace(DirectDownloadUrl) &&
@@ -309,11 +326,15 @@ public sealed class DependencyFinding : INotifyPropertyChanged
 
     public HashSet<string> RequiredBy { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-    public bool HasProblem => IsResolutionUnverified || Status is
-        DependencyStatus.Missing or
-        DependencyStatus.ArchitectureMismatch or
-        DependencyStatus.CorruptedImage or
-        DependencyStatus.IncompatibleDll;
+    // An API Set is resolved by the OS schema, which a static audit cannot read. It stays
+    // unverified by design (IsResolutionUnverified), but it is not a defect of the image.
+    public bool HasProblem =>
+        (Status is DependencyStatus.Missing or
+            DependencyStatus.ArchitectureMismatch or
+            DependencyStatus.CorruptedImage or
+            DependencyStatus.IncompatibleDll) ||
+        (IsResolutionUnverified &&
+         Status is not DependencyStatus.ApiSetOs and not DependencyStatus.ApiSetUcrt);
 
     public bool CanQuarantine => !IsResolutionUnverified && IsLocalFile &&
         Status is DependencyStatus.ArchitectureMismatch
@@ -462,6 +483,54 @@ public sealed class DependencyFinding : INotifyPropertyChanged
         ? string.Empty
         : "Required by: " + string.Join(", ", RequiredBy.OrderBy(name => name, StringComparer.OrdinalIgnoreCase));
 
+    /// <summary>Short label for where the loader resolves this DLL, with the path as evidence.</summary>
+    public string ResolutionSourceText
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(ResolvedPath))
+            {
+                return "Not resolved on disk · expected " + ArchitectureText(ExpectedArchitecture);
+            }
+
+            string source = "Other location";
+
+            if (IsLocalFile)
+            {
+                source = "Application folder";
+            }
+            else
+            {
+                try
+                {
+                    string windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                    string systemDir = Environment.SystemDirectory;
+
+                    if (!string.IsNullOrWhiteSpace(systemDir) &&
+                        ResolvedPath.StartsWith(systemDir, StringComparison.OrdinalIgnoreCase))
+                    {
+                        source = "Windows system folder";
+                    }
+                    else if (!string.IsNullOrWhiteSpace(windowsDir) &&
+                             ResolvedPath.StartsWith(windowsDir, StringComparison.OrdinalIgnoreCase))
+                    {
+                        source = "Windows folder";
+                    }
+                    else
+                    {
+                        source = "PATH or system fallback";
+                    }
+                }
+                catch
+                {
+                    source = "Resolved path";
+                }
+            }
+
+            return source + " · " + ResolvedPath;
+        }
+    }
+
     private static string ArchitectureText(PeArchitecture architecture) => architecture switch
     {
         PeArchitecture.X86 => "x86",
@@ -557,6 +626,46 @@ public sealed class DependencyAuditResult
         .Where(f => f.HasProblem)
         .OrderBy(f => f.Status == DependencyStatus.Missing ? 2 : 0)
         .ThenBy(f => f.DllName, StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>One backup file inside a <c>.corefix_quarantine</c> folder.</summary>
+public sealed class QuarantineEntry
+{
+    public string BackupPath { get; init; } = string.Empty;
+
+    public string OriginalPath { get; init; } = string.Empty;
+
+    public long SizeBytes { get; init; }
+
+    public DateTime CapturedUtc { get; init; }
+
+    public string FileName => Path.GetFileName(OriginalPath);
+
+    public string SizeText => SizeBytes >= 1024L * 1024L
+        ? (SizeBytes / (1024d * 1024d)).ToString("0.0") + " MB"
+        : SizeBytes >= 1024L
+            ? (SizeBytes / 1024d).ToString("0.0") + " KB"
+            : SizeBytes + " B";
+
+    public bool OriginalMissing => !File.Exists(OriginalPath);
+
+    public string DetailText =>
+        SizeText + " · " + CapturedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm") +
+        " · " + (OriginalMissing ? "original is missing" : "original file exists");
+}
+
+/// <summary>One indented row of the static dependency tree.</summary>
+public sealed class DependencyTreeRow
+{
+    public int Depth { get; init; }
+
+    public string Text { get; init; } = string.Empty;
+
+    public string StatusText { get; init; } = string.Empty;
+
+    public Brush StatusBrush { get; init; } = Brushes.Gray;
+
+    public System.Windows.Thickness Indent => new(Depth * 12, 0, 0, 0);
 }
 
 /// <summary>Result of the Launch &amp; Monitor crash trap.</summary>

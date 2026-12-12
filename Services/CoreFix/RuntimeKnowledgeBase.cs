@@ -10,6 +10,17 @@ public static class RuntimeKnowledgeBase
 {
     private const string Vc2015X86 = "https://aka.ms/vs/17/release/vc_redist.x86.exe";
     private const string Vc2015X64 = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
+
+    // Direct installers are immutable, versioned URLs. Each pinned digest was checked against
+    // the matching Microsoft winget manifest and against the downloaded bytes.
+    private const string Vc2015PinnedX86 =
+        "https://download.visualstudio.microsoft.com/download/pr/78d061c5-9ef3-42ab-98ed-3309d1095dc4/7B0117E6E20E9E349029C000A8A2715A52CF37C15B6BB697B2908E8BC7066CDF/VC_redist.x86.exe";
+    private const string Vc2015PinnedX64 =
+        "https://download.visualstudio.microsoft.com/download/pr/78d061c5-9ef3-42ab-98ed-3309d1095dc4/9C02C9ED120F671B900E6B9471D890E3B2414117A7E53F4AE2E855466FA2B7C9/VC_redist.x64.exe";
+    private const string DotNet8PinnedX86 =
+        "https://download.microsoft.com/download/f5126c7f-c450-4883-a6ac-db5a8625bd16/46384efe-3075-4e8b-a593-32d224605bd5/windowsdesktop-runtime-8.0.34-win-x86.exe";
+    private const string DotNet8PinnedX64 =
+        "https://download.microsoft.com/download/f5126c7f-c450-4883-a6ac-db5a8625bd16/3a6bc153-80ae-4859-80d1-3f251d2485e0/windowsdesktop-runtime-8.0.34-win-x64.exe";
     private const string DirectXUrl = "https://www.microsoft.com/en-us/download/details.aspx?id=35";
     private const string PhysXUrl = "https://www.nvidia.com/en-us/drivers/physx-system-software/";
     private const string OpenAlUrl = "https://www.openal.org/downloads/";
@@ -34,6 +45,8 @@ public static class RuntimeKnowledgeBase
         DirectDownloadUrlX64 = "https://download.microsoft.com/download/8/B/4/8B42259F-5D70-43F4-AC2E-4B208FD8D66A/vcredist_x64.exe",
         InstallerFileNameX86 = "vcredist_x86_2005.exe",
         InstallerFileNameX64 = "vcredist_x64_2005.exe",
+        ExpectedSha256X86 = "8648C5FC29C44B9112FE52F9A33F80E7FC42D10F3B5B42B2121542A13E44ADFD",
+        ExpectedSha256X64 = "4487570BD86E2E1AAC29DB2A1D0A91EB63361FCAAC570808EB327CD4E0E2240D",
         SilentInstallArgs = LegacySilentArgs,
         InfoOrManualUrl = "https://www.microsoft.com/en-us/download/details.aspx?id=3387"
     };
@@ -51,6 +64,8 @@ public static class RuntimeKnowledgeBase
         DirectDownloadUrlX64 = "https://download.microsoft.com/download/5/D/8/5D8C65CB-C849-4025-8E95-C3966CAFD8AE/vcredist_x64.exe",
         InstallerFileNameX86 = "vcredist_x86_2008.exe",
         InstallerFileNameX64 = "vcredist_x64_2008.exe",
+        ExpectedSha256X86 = "8742BCBF24EF328A72D2A27B693CC7071E38D3BB4B9B44DEC42AA3D2C8D61D92",
+        ExpectedSha256X64 = "C5E273A4A16AB4D5471E91C7477719A2F45DDADB76C7F98A38FA5074A6838654",
         SilentInstallArgs = LegacySilentArgs,
         InfoOrManualUrl = "https://www.microsoft.com/en-us/download/details.aspx?id=29"
     };
@@ -64,10 +79,12 @@ public static class RuntimeKnowledgeBase
         WingetIdX64 = "Microsoft.VCRedist.2010.x64",
         DownloadUrlX86 = "https://www.microsoft.com/en-us/download/details.aspx?id=8324",
         DownloadUrlX64 = "https://www.microsoft.com/en-us/download/details.aspx?id=1355",
-        DirectDownloadUrlX86 = "https://download.microsoft.com/download/C/6/D/C6D0FD4E-9E53-4897-9B91-836EBA2AACD3/vcredist_x86.exe",
-        DirectDownloadUrlX64 = "https://download.microsoft.com/download/A/8/0/A80747C3-41BD-45DF-B505-E9710D2744E0/vcredist_x64.exe",
+        DirectDownloadUrlX86 = "https://download.microsoft.com/download/1/6/5/165255E7-1014-4D0A-B094-B6A430A6BFFC/vcredist_x86.exe",
+        DirectDownloadUrlX64 = "https://download.microsoft.com/download/1/6/5/165255E7-1014-4D0A-B094-B6A430A6BFFC/vcredist_x64.exe",
         InstallerFileNameX86 = "vcredist_x86_2010.exe",
         InstallerFileNameX64 = "vcredist_x64_2010.exe",
+        ExpectedSha256X86 = "99DCE3C841CC6028560830F7866C9CE2928C98CF3256892EF8E6CF755147B0D8",
+        ExpectedSha256X64 = "F3B7A76D84D23F91957AA18456A14B4E90609E4CE8194C5653384ED38DADA6F3",
         SilentInstallArgs = LegacySilentArgs,
         InfoOrManualUrl = "https://www.microsoft.com/en-us/download/details.aspx?id=8324"
     };
@@ -84,6 +101,8 @@ public static class RuntimeKnowledgeBase
         DirectDownloadUrlX86 = "https://download.microsoft.com/download/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_x86.exe",
         DirectDownloadUrlX64 = "https://download.microsoft.com/download/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_x64.exe",
         InstallerFileNameX86 = "vcredist_x86_2012.exe",
+        ExpectedSha256X86 = "B924AD8062EAF4E70437C8BE50FA612162795FF0839479546CE907FFA8D6E386",
+        ExpectedSha256X64 = "681BE3E5BA9FD3DA02C09D7E565ADFA078640ED66A0D58583EFAD2C1E3CC4064",
         InstallerFileNameX64 = "vcredist_x64_2012.exe",
         SilentInstallArgs = BundleSilentArgs,
         InfoOrManualUrl = "https://www.microsoft.com/en-us/download/details.aspx?id=30679"
@@ -98,10 +117,12 @@ public static class RuntimeKnowledgeBase
         WingetIdX64 = "Microsoft.VCRedist.2013.x64",
         DownloadUrlX86 = "https://www.microsoft.com/en-us/download/details.aspx?id=40784",
         DownloadUrlX64 = "https://www.microsoft.com/en-us/download/details.aspx?id=40784",
-        DirectDownloadUrlX86 = "https://aka.ms/highdpimfc2013x86enu",
-        DirectDownloadUrlX64 = "https://aka.ms/highdpimfc2013x64enu",
+        DirectDownloadUrlX86 = "https://download.visualstudio.microsoft.com/download/pr/10912113/5da66ddebb0ad32ebd4b922fd82e8e25/vcredist_x86.exe",
+        DirectDownloadUrlX64 = "https://download.visualstudio.microsoft.com/download/pr/10912041/cee5d6bca2ddbcd039da727bf4acb48a/vcredist_x64.exe",
         InstallerFileNameX86 = "vcredist_x86_2013.exe",
         InstallerFileNameX64 = "vcredist_x64_2013.exe",
+        ExpectedSha256X86 = "53B605D1100AB0A88B867447BBF9274B5938125024BA01F5105A9E178A3DCDBD",
+        ExpectedSha256X64 = "A4BBA7701E355AE29C403431F871A537897C363E215CAFE706615E270984F17C",
         SilentInstallArgs = BundleSilentArgs,
         InfoOrManualUrl = "https://www.microsoft.com/en-us/download/details.aspx?id=40784"
     };
@@ -115,10 +136,12 @@ public static class RuntimeKnowledgeBase
         WingetIdX64 = "Microsoft.VCRedist.2015+.x64",
         DownloadUrlX86 = Vc2015X86,
         DownloadUrlX64 = Vc2015X64,
-        DirectDownloadUrlX86 = Vc2015X86,
-        DirectDownloadUrlX64 = Vc2015X64,
+        DirectDownloadUrlX86 = Vc2015PinnedX86,
+        DirectDownloadUrlX64 = Vc2015PinnedX64,
         InstallerFileNameX86 = "vc_redist.x86.exe",
         InstallerFileNameX64 = "vc_redist.x64.exe",
+        ExpectedSha256X86 = "7B0117E6E20E9E349029C000A8A2715A52CF37C15B6BB697B2908E8BC7066CDF",
+        ExpectedSha256X64 = "9C02C9ED120F671B900E6B9471D890E3B2414117A7E53F4AE2E855466FA2B7C9",
         SilentInstallArgs = BundleSilentArgs,
         InfoOrManualUrl = "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist"
     };
@@ -132,10 +155,12 @@ public static class RuntimeKnowledgeBase
         WingetIdX64 = "Microsoft.DotNet.DesktopRuntime.8",
         DownloadUrlX86 = "https://dotnet.microsoft.com/download/dotnet/8.0",
         DownloadUrlX64 = "https://dotnet.microsoft.com/download/dotnet/8.0",
-        DirectDownloadUrlX86 = "https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x86.exe",
-        DirectDownloadUrlX64 = "https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe",
-        InstallerFileNameX86 = "windowsdesktop-runtime-8.0-x86.exe",
-        InstallerFileNameX64 = "windowsdesktop-runtime-8.0-x64.exe",
+        DirectDownloadUrlX86 = DotNet8PinnedX86,
+        DirectDownloadUrlX64 = DotNet8PinnedX64,
+        InstallerFileNameX86 = "windowsdesktop-runtime-8.0.34-win-x86.exe",
+        InstallerFileNameX64 = "windowsdesktop-runtime-8.0.34-win-x64.exe",
+        ExpectedSha256X86 = "5C3B9172C69593B28B42DF5E9DEF6D4E1E35085F7BC9B38FB3AC085ED790BCAE",
+        ExpectedSha256X64 = "37AA8A02ACC1973DDD7E3DE993A02007CCEF26B48FA35B09D087FA8AB4602795",
         SilentInstallArgs = BundleSilentArgs,
         InfoOrManualUrl = "https://dotnet.microsoft.com/download/dotnet/8.0"
     };

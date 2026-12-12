@@ -239,6 +239,19 @@ public static class FileOperations
                 return OperationOutcome.Ok("Source and destination are identical; nothing to move.");
             }
 
+            // A move removes the source entry, so a protected OS path stays outside its scope
+            // on either side of the operation.
+            if (CriticalProcessGuard.IsProtectedSystemPath(source) ||
+                CriticalProcessGuard.IsProtectedSystemPath(destination))
+            {
+                return new OperationOutcome
+                {
+                    Success = false,
+                    Message = "Protected Windows OS path cannot be moved.",
+                    IsProtectedSystemPathBlocked = true
+                };
+            }
+
             if (PathExists(destination))
             {
                 return OperationOutcome.Fail($"The destination already exists: {destination}");
@@ -287,14 +300,31 @@ public static class FileOperations
                     {
                         using var scope = DeleteFixDeletionScope.Open(source);
                         var hashes = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+                        var stagedFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                         foreach (string item in scope.Items.Reverse())
                         {
                             string target = sourceIsDirectory
                                 ? Path.Combine(stage, Path.GetRelativePath(source, item)) : stage;
                             if (Directory.Exists(item)) Directory.CreateDirectory(target);
-                            else hashes[item] = CopyStableFile(item, target);
+                            else
+                            {
+                                hashes[item] = CopyStableFile(item, target);
+                                stagedFiles[item] = target;
+                            }
                         }
-                        // Publish only the completed snapshot, then remove only its recorded items.
+
+                        // Verify every staged copy before it becomes visible at the destination.
+                        // A mismatch keeps the staging directory private and deletes it below.
+                        foreach (var staged in stagedFiles)
+                        {
+                            if (!HashFile(staged.Value).AsSpan().SequenceEqual(hashes[staged.Key]))
+                            {
+                                throw new IOException(
+                                    "The staged copy does not match its source and was not published: " + staged.Key);
+                            }
+                        }
+
+                        // Publish only the verified snapshot, then remove only its recorded items.
                         if (sourceIsDirectory) Directory.Move(stage, destination);
                         else File.Move(stage, destination);
                         published = true;
@@ -464,6 +494,12 @@ public static class FileOperations
         output.Flush(true);
         if (output.Length != input.Length) throw new IOException("The staged copy has an unexpected length.");
         return hash;
+    }
+
+    private static byte[] HashFile(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return System.Security.Cryptography.SHA256.HashData(stream);
     }
 
     private static bool PathExists(string path)

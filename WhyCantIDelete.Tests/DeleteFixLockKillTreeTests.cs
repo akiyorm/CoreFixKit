@@ -154,6 +154,17 @@ public sealed class DeleteFixLockKillTreeTests
             Assert.False(rebootOutcome.Success);
             Assert.True(rebootOutcome.IsProtectedSystemPathBlocked);
             Assert.Equal("Protected Windows OS path cannot be deleted or scheduled for boot deletion", rebootOutcome.Message);
+
+            // A move removes the source entry, so it is blocked on both sides of the operation.
+            string protectedFile = Path.Combine(windowsDir, "system.ini");
+            var moveSourceOutcome = await FileOperations.MoveOrRenameAsync(protectedFile, tempUserPath);
+            Assert.False(moveSourceOutcome.Success);
+            Assert.True(moveSourceOutcome.IsProtectedSystemPathBlocked);
+            Assert.Equal("Protected Windows OS path cannot be moved.", moveSourceOutcome.Message);
+
+            var moveDestinationOutcome = await FileOperations.MoveOrRenameAsync(tempUserPath, protectedFile);
+            Assert.False(moveDestinationOutcome.Success);
+            Assert.True(moveDestinationOutcome.IsProtectedSystemPathBlocked);
         }
         finally
         {

@@ -76,8 +76,9 @@ public static class DiagnosticReportService
         AppendKeyValue(builder, "Target path", Dash(target));
         AppendKeyValue(builder, "Target exists", YesNo(result.TargetExists));
         AppendKeyValue(builder, "Target is directory", YesNo(result.TargetIsDirectory));
-        AppendKeyValue(builder, "Probe locked", result.ProbeLocked ? "Yes (sharing violation / access denied observed)" : "No");
+        AppendKeyValue(builder, "Probe locked", result.ProbeLocked ? "Yes (sharing violation observed)" : "No");
         AppendKeyValue(builder, "Probe detail", Dash(result.ProbeErrorText));
+        AppendKeyValue(builder, "Delete-sharing probe", Dash(result.ProbeDeleteText));
         AppendKeyValue(builder, "Files scanned", result.FilesScanned.ToString(CultureInfo.InvariantCulture));
         AppendKeyValue(builder, "Scan duration", DurationText(result.Duration));
         AppendKeyValue(builder, "Scan layers", string.Join(", ", ScanLayers(result)));
@@ -156,6 +157,9 @@ public static class DiagnosticReportService
             TargetIsDirectory = result.TargetIsDirectory,
             ProbeLocked = result.ProbeLocked,
             ProbeErrorText = result.ProbeErrorText ?? string.Empty,
+            ProbeDeleteBlocked = result.ProbeDeleteBlocked,
+            ProbeDeleteText = result.ProbeDeleteText,
+            IsIndeterminate = result.IsIndeterminate,
             FilesScanned = result.FilesScanned,
             ScanDurationMs = (long)Math.Round(result.Duration.TotalMilliseconds, MidpointRounding.AwayFromZero),
             DeepScanPerformed = result.DeepScanPerformed,
@@ -991,6 +995,13 @@ public static class DiagnosticReportService
         public bool ProbeLocked { get; init; }
 
         public string ProbeErrorText { get; init; } = string.Empty;
+
+        public bool ProbeDeleteBlocked { get; init; }
+
+        public string ProbeDeleteText { get; init; } = string.Empty;
+
+        /// <summary>True when the scan could not establish complete ownership evidence.</summary>
+        public bool IsIndeterminate { get; init; }
 
         public int FilesScanned { get; init; }
 

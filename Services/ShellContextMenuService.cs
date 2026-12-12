@@ -89,10 +89,19 @@ public static class ShellContextMenuService
         }
     }
 
-    public static void SyncWithSetting(bool enabled)
+    /// <summary>
+    /// Reconciles the saved preference with the registry at startup. The failure is returned so
+    /// the window can show it; it is never only written to the trace log.
+    /// </summary>
+    public static OperationOutcome SyncWithSetting(bool enabled)
     {
         OperationOutcome result = SetEnabled(enabled);
-        if (!result.Success) System.Diagnostics.Trace.TraceWarning("CoreFixKit shell registration: {0}", result.Message);
+        if (!result.Success)
+        {
+            System.Diagnostics.Trace.TraceWarning("CoreFixKit shell registration: {0}", result.Message);
+        }
+
+        return result;
     }
 
     private sealed record ValueSnapshot(string Name, object Value, RegistryValueKind Kind);

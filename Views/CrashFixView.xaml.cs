@@ -42,6 +42,7 @@ public partial class CrashFixView : UserControl
         StartMonitorAnimations();
         RefreshDiary();
         RefreshDumpStatus();
+        RefreshSentinelFolders();
     }
 
     /// <summary>Raised when this page needs the shell to surface a toast message.</summary>
@@ -66,6 +67,7 @@ public partial class CrashFixView : UserControl
         _recentScanned = true;
         RefreshDiary();
         RefreshDumpStatus();
+        RefreshSentinelFolders();
         await RefreshRecentCrashesAsync(silent: true);
     }
 
@@ -83,6 +85,76 @@ public partial class CrashFixView : UserControl
         CrashDiaryCount.Text = entries.Count == 1 ? "1 record" : entries.Count + " records";
         CrashDiaryStats.Text = CrashHistoryStats.Build(entries, DateTime.UtcNow).SummaryText;
         CrashDiaryEmpty.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        var trend = CrashTrend.Build(entries, DateTime.Now);
+        CrashTrendList.ItemsSource = trend;
+        CrashTrendSummary.Text = CrashTrend.BuildSummary(trend);
+    }
+
+    // ------------------------------------------------------------------ sentinel folders
+
+    private AppSettings? Settings => (DataContext as MainViewModel)?.Settings;
+
+    private void RefreshSentinelFolders()
+    {
+        AppSettings? settings = Settings;
+
+        if (settings is null || CrashSentinelFolderList is null)
+        {
+            return;
+        }
+
+        var folders = settings.SentinelFolders;
+
+        // Snapshot the list: WPF does not re-enumerate when the same list instance is assigned again.
+        CrashSentinelFolderList.ItemsSource = folders.ToList();
+        CrashSentinelFoldersEmpty.Visibility = folders.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        CrashSentinelStateText.Text = settings.CrashSentinelEnabled ? Loc.T("WATCHING") : Loc.T("OFF");
+        CrashSentinelStateText.Foreground = (Brush)FindResource(
+            settings.CrashSentinelEnabled ? "AccentEmeraldBrush" : "TextMutedBrush");
+        CrashSentinelFoldersHint.Text = settings.CrashSentinelEnabled
+            ? Loc.T("The sentinel watches Windows Error Reporting, the CoreFixKit dump folder and the folders below.")
+            : Loc.T("The sentinel is off. Saved folders are watched when the sentinel is on.");
+    }
+
+    private void CrashSentinelAddFolder_Click(object sender, RoutedEventArgs e)
+    {
+        AppSettings? settings = Settings;
+
+        if (settings is null)
+        {
+            return;
+        }
+
+        using var dialog = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = Loc.T("Select a folder that receives crash dumps or reports"),
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = false
+        };
+
+        if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK)
+        {
+            return;
+        }
+
+        OperationOutcome outcome = settings.AddSentinelFolder(dialog.SelectedPath);
+        ToastRequested?.Invoke(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
+        RefreshSentinelFolders();
+    }
+
+    private void CrashSentinelRemoveFolder_Click(object sender, RoutedEventArgs e)
+    {
+        AppSettings? settings = Settings;
+
+        if (settings is null || sender is not Button { Tag: string path })
+        {
+            return;
+        }
+
+        OperationOutcome outcome = settings.RemoveSentinelFolder(path);
+        ToastRequested?.Invoke(outcome.Message, outcome.Success ? StatusKind.Success : StatusKind.Error);
+        RefreshSentinelFolders();
     }
 
     private async void CrashDiaryEntry_Click(object sender, RoutedEventArgs e)

@@ -100,6 +100,33 @@ public sealed class RuntimeInstallerServiceTests
         Assert.StartsWith("https://", spec.DirectDownloadUrl!, StringComparison.OrdinalIgnoreCase);
         Assert.False(string.IsNullOrWhiteSpace(spec.SilentInstallArgs));
         Assert.Contains("/", spec.SilentInstallArgs!, StringComparison.Ordinal);
+
+        // Every automated installer must carry a real pinned digest, so the download is always
+        // compared with the exact build the catalog ships. A missing pin blocks the install.
+        Assert.True(RuntimeInstallerService.HasPinnedDigest(spec), spec.PackageId + " must pin a SHA-256.");
+        Assert.Equal(64, spec.ExpectedSha256!.Length);
+        Assert.True(spec.ExpectedSha256.All(Uri.IsHexDigit), spec.ExpectedSha256 + " is not a hex digest.");
+
+        RuntimePackageSpec x86 = SpecFor(dllName, PeArchitecture.X86);
+        Assert.True(x86.SupportsSilentInstall, x86.PackageId + " must support a silent install.");
+        Assert.True(RuntimeInstallerService.HasPinnedDigest(x86), x86.PackageId + " must pin an x86 SHA-256.");
+        Assert.Equal(64, x86.ExpectedSha256!.Length);
+    }
+
+    [Fact]
+    public void PackageWithoutPinnedDigestIsNotAcceptedForAutomation()
+    {
+        var unpinned = new RuntimePackageSpec
+        {
+            PackageId = "vc2015plus",
+            DisplayName = "Test Runtime (x64)",
+            InstallerFileName = "vc_redist.x64.exe",
+            DirectDownloadUrl = "https://example.invalid/vc_redist.x64.exe",
+            SilentInstallArgs = "/install /quiet /norestart"
+        };
+
+        Assert.False(RuntimeInstallerService.HasPinnedDigest(unpinned));
+        Assert.True(RuntimeInstallerService.HasPinnedDigest(SpecFor("vcruntime140.dll", PeArchitecture.X64)));
     }
 
     [Theory]

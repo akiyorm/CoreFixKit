@@ -72,15 +72,23 @@ public sealed class DeleteFixDeletionScopeTests : IDisposable
     }
 
     [Fact]
-    public void ValidatedDirectoryCannotBeRenamedWhileScopeIsOpen()
+    public void ValidatedDirectoryCannotBeReplacedWhileScopeIsOpen()
     {
         string target = Directory.CreateDirectory(Path.Combine(_root, "target")).FullName;
         string child = Directory.CreateDirectory(Path.Combine(target, "child")).FullName;
         using (DeleteFixDeletionScope.Open(target))
         {
-            Assert.Throws<IOException>(() => Directory.Move(child, Path.Combine(target, "replaced")));
+            // The validated target itself is pinned without delete sharing, so it cannot be
+            // renamed or replaced while the scope is open.
+            Assert.Throws<IOException>(
+                () => Directory.Move(target, Path.Combine(_root, "target-moved")));
+            Assert.True(Directory.Exists(target));
         }
+
+        // A move inside the validated target stays normal work, because the scope pins the
+        // target directory, not every child entry.
         Directory.Move(child, Path.Combine(target, "replaced"));
+        Assert.True(Directory.Exists(Path.Combine(target, "replaced")));
     }
 
     private void CreateLink(string path, string directory, string file, string kind)

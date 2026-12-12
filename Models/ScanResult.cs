@@ -13,6 +13,12 @@ public sealed class ScanResult
 
     public int ProbeErrorCode { get; set; }
 
+    /// <summary>True when a delete-access probe failed with a sharing or lock violation.</summary>
+    public bool ProbeDeleteBlocked { get; set; }
+
+    /// <summary>Win32 error from the delete-sharing probe; 0 when delete access was granted.</summary>
+    public int ProbeDeleteErrorCode { get; set; }
+
     public int FilesScanned { get; set; }
 
     public bool DeepScanPerformed { get; set; }
@@ -36,7 +42,17 @@ public sealed class ScanResult
 
     public string ProbeErrorText => ProbeErrorCode == 0
         ? "Target could be opened exclusively"
-        : Interop.NativeMethods.FormatWin32Error(ProbeErrorCode);
+        : (ProbeLocked ? "Sharing violation: " : "Access denied or unavailable: ")
+          + Interop.NativeMethods.FormatWin32Error(ProbeErrorCode);
+
+    /// <summary>
+    /// Result of the delete-sharing probe. It is reported separately from the read probe so a
+    /// sharing violation and an access-denied result are never presented as the same evidence.
+    /// </summary>
+    public string ProbeDeleteText => ProbeDeleteErrorCode == 0
+        ? "Delete access is granted"
+        : (ProbeDeleteBlocked ? "Deletion blocked by a sharing violation: " : "Delete access denied: ")
+          + Interop.NativeMethods.FormatWin32Error(ProbeDeleteErrorCode);
 }
 
 /// <summary>Result of an unlocking or file-system operation.</summary>

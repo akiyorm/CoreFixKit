@@ -2,6 +2,7 @@
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using WhyCantIDelete.Models;
 
 namespace WhyCantIDelete.Services;
 
@@ -24,6 +25,10 @@ public sealed class AppSettings : INotifyPropertyChanged
     private bool _minimizeToTray;
     private bool _runAtStartup;
     private string _language = string.Empty;
+    private List<string> _sentinelFolders = new();
+
+    /// <summary>Raised after the user adds or removes an extra sentinel folder.</summary>
+    public static event Action? SentinelFoldersChanged;
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action<string>? SaveFailed;
@@ -167,6 +172,70 @@ public sealed class AppSettings : INotifyPropertyChanged
         }
     }
 
+    /// <summary>Extra folders the crash sentinel watches in addition to the WER and dump folders.</summary>
+    public IReadOnlyList<string> SentinelFolders => _sentinelFolders;
+
+    public OperationOutcome AddSentinelFolder(string path)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return OperationOutcome.Fail("Select a folder first.");
+            }
+
+            string full = Path.GetFullPath(Environment.ExpandEnvironmentVariables(path.Trim().Trim('"')));
+
+            if (!Directory.Exists(full))
+            {
+                return OperationOutcome.Fail("The folder does not exist: " + full);
+            }
+
+            if (_sentinelFolders.Any(folder => string.Equals(folder, full, StringComparison.OrdinalIgnoreCase)))
+            {
+                return OperationOutcome.Fail("This folder is already watched.");
+            }
+
+            if (_sentinelFolders.Count >= 8)
+            {
+                return OperationOutcome.Fail("Up to 8 extra sentinel folders are supported.");
+            }
+
+            _sentinelFolders.Add(full);
+            Save(nameof(SentinelFolders));
+            OnPropertyChanged(nameof(SentinelFolders));
+            SentinelFoldersChanged?.Invoke();
+
+            return OperationOutcome.Ok("The sentinel now also watches " + full + ".", 1);
+        }
+        catch (Exception ex)
+        {
+            return OperationOutcome.Fail("The folder could not be added: " + ex.Message);
+        }
+    }
+
+    public OperationOutcome RemoveSentinelFolder(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return OperationOutcome.Fail("No folder was selected.");
+        }
+
+        int removed = _sentinelFolders.RemoveAll(folder =>
+            string.Equals(folder, path, StringComparison.OrdinalIgnoreCase));
+
+        if (removed == 0)
+        {
+            return OperationOutcome.Fail("This folder is not in the sentinel list.");
+        }
+
+        Save(nameof(SentinelFolders));
+        OnPropertyChanged(nameof(SentinelFolders));
+        SentinelFoldersChanged?.Invoke();
+
+        return OperationOutcome.Ok("The sentinel no longer watches " + path + ".", removed);
+    }
+
     public static AppSettings Load()
     {
         var settings = new AppSettings();
@@ -195,6 +264,9 @@ public sealed class AppSettings : INotifyPropertyChanged
                 settings._minimizeToTray = data.MinimizeToTray;
                 settings._runAtStartup = data.RunAtStartup;
                 settings._language = data.Language ?? string.Empty;
+                settings._sentinelFolders = (data.SentinelFolders ?? new List<string>())
+                    .Where(folder => !string.IsNullOrWhiteSpace(folder))
+                    .ToList();
             }
         }
         catch
@@ -227,7 +299,8 @@ public sealed class AppSettings : INotifyPropertyChanged
                 CrashSentinelEnabled = _crashSentinelEnabled,
                 MinimizeToTray = _minimizeToTray,
                 RunAtStartup = _runAtStartup,
-                Language = _language
+                Language = _language,
+                SentinelFolders = _sentinelFolders
             };
 
             // A property setter changes only that property; preserve other instances' preferences.
@@ -267,5 +340,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         public bool RunAtStartup { get; set; } = false;
 
         public string? Language { get; set; }
+
+        public List<string>? SentinelFolders { get; set; }
     }
 }

@@ -207,6 +207,29 @@ public sealed class SentinelFeatureTests : IDisposable
         Assert.All(WerReportReader.GetStandardReportDirectories(), directory => Assert.True(Directory.Exists(directory)));
     }
 
+    // ------------------------------------------------------------------ crash trend
+
+    [Fact]
+    public void CrashTrendCountsOnlyTheDisplayedDays()
+    {
+        DateTime now = new DateTime(2026, 12, 12, 10, 0, 0, DateTimeKind.Local);
+
+        var entries = new List<CrashHistoryEntry>
+        {
+            new() { Id = "a", RecordedAtUtc = now.ToUniversalTime(), ApplicationName = "game.exe" },
+            new() { Id = "b", RecordedAtUtc = now.AddDays(-1).ToUniversalTime(), ApplicationName = "game.exe" },
+            new() { Id = "c", RecordedAtUtc = now.AddDays(-30).ToUniversalTime(), ApplicationName = "game.exe" }
+        };
+
+        IReadOnlyList<CrashTrendPoint> points = CrashTrend.Build(entries, now);
+
+        Assert.Equal(CrashTrend.DefaultDays, points.Count);
+        Assert.Equal(1, points[^1].Count);
+        Assert.Equal(1, points[^2].Count);
+        Assert.Equal(2, points.Sum(point => point.Count));
+        Assert.Contains("2 crashes", CrashTrend.BuildSummary(points), StringComparison.Ordinal);
+    }
+
     // ------------------------------------------------------------------ LocalDumps wizard
 
     [Fact]

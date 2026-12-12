@@ -86,6 +86,13 @@ public sealed class LockedProcessInfo
     /// <summary>Source handle values captured by the NT kernel scanner. Used for targeted handle closing.</summary>
     public List<IntPtr> SourceHandles { get; } = new();
 
+    /// <summary>
+    /// Volume and file-index identity captured for each source handle during the scan.
+    /// A close must match both the handle's path and this identity; a path string alone
+    /// cannot prove that the handle still refers to the scanned file.
+    /// </summary>
+    public List<HandleFileIdentity> HandleIdentities { get; } = new();
+
     /// <summary>Human-readable handle evidence: handle value plus the granted access mask.</summary>
     public List<string> HandleDetails { get; } = new();
 
@@ -339,4 +346,8 @@ public sealed class LockedProcessInfo
     public string WindowTitleText => string.IsNullOrWhiteSpace(WindowTitle)
         ? "No visible main window"
         : WindowTitle;
+
+    /// <summary>One-line evidence summary for the DeleteFix scan evidence page.</summary>
+    public string EvidenceRowText
+        => $"{MethodText} · {LockTypeText} · {HandleCountText} · {(IsProtected ? "Protected" : "Writable")}";
 }

@@ -101,6 +101,97 @@ public sealed class CrashHistoryEntry
     }
 }
 
+/// <summary>One day column of the crash trend chart.</summary>
+public sealed class CrashTrendPoint
+{
+    public string Label { get; init; } = string.Empty;
+
+    public int Count { get; init; }
+
+    public double BarHeight { get; init; }
+
+    public Brush BarBrush { get; init; } = Brushes.Gray;
+
+    public string TooltipText { get; init; } = string.Empty;
+
+    public string CountText => Count == 0 ? string.Empty : Count.ToString(CultureInfo.InvariantCulture);
+}
+
+/// <summary>Daily crash counts for the diary trend chart. Pure, so it is directly testable.</summary>
+public static class CrashTrend
+{
+    public const int DefaultDays = 14;
+    private const double MaxBarHeight = 54;
+
+    private static readonly Brush MutedBrush = Frozen("#2A3038");
+    private static readonly Brush RoseBrush = Frozen("#EF4444");
+
+    public static IReadOnlyList<CrashTrendPoint> Build(
+        IReadOnlyList<CrashHistoryEntry> entries,
+        DateTime nowLocal,
+        int days = DefaultDays)
+    {
+        int boundedDays = Math.Clamp(days, 7, 30);
+        DateTime start = nowLocal.Date.AddDays(-(boundedDays - 1));
+        var counts = new int[boundedDays];
+
+        foreach (CrashHistoryEntry entry in entries)
+        {
+            int index = (entry.DisplayTimeLocal.Date - start).Days;
+
+            if (index >= 0 && index < boundedDays)
+            {
+                counts[index]++;
+            }
+        }
+
+        int max = counts.Length == 0 ? 0 : counts.Max();
+
+        return Enumerable.Range(0, boundedDays).Select(offset =>
+        {
+            DateTime day = start.AddDays(offset);
+            int count = counts[offset];
+
+            return new CrashTrendPoint
+            {
+                Label = day.ToString("dd", CultureInfo.InvariantCulture),
+                Count = count,
+                BarHeight = max == 0 ? 2 : Math.Max(2, MaxBarHeight * count / max),
+                BarBrush = count == 0 ? MutedBrush : RoseBrush,
+                TooltipText = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) +
+                              ": " + count + (count == 1 ? " crash" : " crashes")
+            };
+        }).ToList();
+    }
+
+    public static string BuildSummary(IReadOnlyList<CrashTrendPoint> points)
+    {
+        if (points.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        int total = points.Sum(point => point.Count);
+
+        if (total == 0)
+        {
+            return "No crash was recorded in the last " + points.Count + " days.";
+        }
+
+        CrashTrendPoint busiest = points.OrderByDescending(point => point.Count).First();
+
+        return total + (total == 1 ? " crash" : " crashes") + " in the last " + points.Count +
+               " days · busiest day " + busiest.Label + " with " + busiest.Count + ".";
+    }
+
+    private static Brush Frozen(string hex)
+    {
+        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        brush.Freeze();
+        return brush;
+    }
+}
+
 /// <summary>Version markers for the crash diary file format.</summary>
 public static class CrashHistorySchema
 {

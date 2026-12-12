@@ -314,6 +314,26 @@ public sealed class DependencyAuditTests
     }
 
     [Fact]
+    public void QuarantineListingKeepsTheOriginalPathAndRestoresOneEntry()
+    {
+        using var folder = new TempFolder();
+        string dllPath = Path.Combine(folder.Path, "api-ms-win-crt-runtime-l1-1-0.dll");
+        File.WriteAllBytes(dllPath, BuildFakeDllBytes());
+
+        Assert.True(DependencyAuditService.QuarantineBadDll(dllPath).Success);
+
+        QuarantineEntry entry = Assert.Single(DependencyAuditService.EnumerateQuarantine(folder.Path));
+
+        Assert.Equal(dllPath, entry.OriginalPath, ignoreCase: true);
+        Assert.True(entry.OriginalMissing);
+
+        OperationOutcome restored = DependencyAuditService.RestoreQuarantinedDll(entry.OriginalPath, entry.BackupPath);
+
+        Assert.True(restored.Success, restored.Message);
+        Assert.Empty(DependencyAuditService.EnumerateQuarantine(folder.Path));
+    }
+
+    [Fact]
     public void AuditMarksMissingDllAsRestorableWhenABackupExists()
     {
         using var folder = new TempFolder();
@@ -538,17 +558,26 @@ public sealed class DependencyAuditTests
         WriteU32(sectionTableOffset + 16, rdataSize);
         WriteU32(sectionTableOffset + 20, rawDataOffset);
 
-        void WriteDelayDescriptor(int offset, uint nameRva)
+        void WriteDelayDescriptor(int offset, uint nameRva, uint thunkRva)
         {
             WriteU32(offset, 1); // grAttrs bit 0 -> RVA-based descriptor
             WriteU32(offset + 0x04, nameRva);
+            // The parser needs a readable thunk table for every descriptor. An empty table
+            // (first entry is the terminator) is enough for a module-only delay edge.
+            WriteU32(offset + 0x0C, thunkRva);
+            WriteU32(offset + 0x10, thunkRva);
         }
 
-        WriteDelayDescriptor(rawDataOffset, rdataRva + 0x120);
-        WriteDelayDescriptor(rawDataOffset + 32, rdataRva + 0x140);
+        WriteDelayDescriptor(rawDataOffset, rdataRva + 0x120, rdataRva + 0x188);
+        WriteDelayDescriptor(rawDataOffset + 32, rdataRva + 0x140, rdataRva + 0x190);
 
-        // Eager descriptor: Name at +12, thunk tables left at zero.
+        // Eager descriptor: Name at +12 and a real thunk table at +0/+16. The parser rejects a
+        // descriptor whose thunk table is unreadable, so the table needs a terminator.
+        uint thunkRva = rdataRva + 0x180;
+        WriteU32(rawDataOffset + 0x80 + 0, thunkRva);
         WriteU32(rawDataOffset + 0x80 + 12, rdataRva + 0x100);
+        WriteU32(rawDataOffset + 0x80 + 16, thunkRva);
+        WriteU32(rawDataOffset + 0x180, 0); // Empty thunk table: the terminator is the first entry.
 
         WriteAscii(rawDataOffset + 0x100, "kernel32.dll");
         WriteAscii(rawDataOffset + 0x120, "dbghelp.dll");

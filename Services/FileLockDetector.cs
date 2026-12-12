@@ -19,9 +19,16 @@ public sealed class FileLockDetector
 {
     private const int RestartManagerBatchSize = 250;
     private const int RestartManagerMaxFiles = 512;
-    private const int HandleQueryTimeoutMs = 50;
-    private static readonly SemaphoreSlim NameQuerySlots = new(4, 4);
+    private const int HandleProbeTimeoutMs = 50;
+    private const int HandleProbeSlotWaitMs = 20;
+    private const int MaxStalledProcesses = 32;
     private const int InitialHandleBufferSize = 1 << 20;
+    private static readonly SemaphoreSlim HandleProbeSlots = new(4, 4);
+
+    // A native call that blocks on a device or a stalled process runs on a bounded worker, and the
+    // whole deep scan has a deadline, so a scan always returns a result.
+    private static readonly TimeSpan DeepScanDeadline = TimeSpan.FromSeconds(150);
+    private static readonly TimeSpan DetailResolutionBudget = TimeSpan.FromSeconds(20);
 
     public Task<ScanResult> ScanPathAsync(
         string path, IProgress<string>? progress = null, CancellationToken cancellationToken = default)
@@ -60,6 +67,7 @@ public sealed class FileLockDetector
 
             progress?.Report("Probing target access...");
             (result.ProbeLocked, result.ProbeErrorCode) = ProbeExclusiveAccess(normalizedPath, targetIsDirectory);
+            (result.ProbeDeleteBlocked, result.ProbeDeleteErrorCode) = ProbeDeleteSharing(normalizedPath, targetIsDirectory);
 
             progress?.Report("Collecting files for Restart Manager and probe...");
             List<string> files = CollectCandidateFiles(normalizedPath, targetIsDirectory, progress, result.Warnings, cancellationToken);
@@ -91,46 +99,68 @@ public sealed class FileLockDetector
                 result.Warnings.Add("Restart Manager layer failed: " + ex.Message);
             }
 
-            // Layers A/B/C in parallel-ish best effort
+            // Layers A/B/C in parallel-ish best effort. The layers write into their own warning list,
+            // and a layer that exceeds the deadline is abandoned, so a scan always returns.
             progress?.Report("Running deep lock scans (NT handles, modules, working directories)...");
+            var deepWarnings = new List<string>();
             Task layerA = Task.Run(() =>
             {
                 try
                 {
-                    bool performed = ScanWithNtHandles(normalizedPath, targetIsDirectory, processMap, result.Warnings, progress, cancellationToken, mergeLock);
+                    bool performed = ScanWithNtHandles(normalizedPath, targetIsDirectory, processMap, deepWarnings, progress, cancellationToken, mergeLock);
                     lock (mergeLock) result.DeepScanPerformed = performed || result.DeepScanPerformed;
                 }
-                catch (Exception ex) { lock (mergeLock) result.Warnings.Add("NT handle layer failed: " + ex.Message); }
+                catch (Exception ex) { lock (mergeLock) deepWarnings.Add("NT handle layer failed: " + ex.Message); }
             }, cancellationToken);
 
             Task layerB = Task.Run(() =>
             {
                 try
                 {
-                    bool performed = ScanWorkingDirectoriesLayer(normalizedPath, targetIsDirectory, processMap, result.Warnings, progress, cancellationToken, mergeLock);
+                    bool performed = ScanWorkingDirectoriesLayer(normalizedPath, targetIsDirectory, processMap, deepWarnings, progress, cancellationToken, mergeLock);
                     lock (mergeLock) result.CwdScanPerformed = performed || result.CwdScanPerformed;
                 }
-                catch (Exception ex) { lock (mergeLock) result.Warnings.Add("Working directory layer failed: " + ex.Message); }
+                catch (Exception ex) { lock (mergeLock) deepWarnings.Add("Working directory layer failed: " + ex.Message); }
             }, cancellationToken);
 
             Task layerC = Task.Run(() =>
             {
                 try
                 {
-                    bool performed = ScanModulesAndExecutablesLayer(normalizedPath, targetIsDirectory, processMap, result.Warnings, progress, cancellationToken, mergeLock);
+                    bool performed = ScanModulesAndExecutablesLayer(normalizedPath, targetIsDirectory, processMap, deepWarnings, progress, cancellationToken, mergeLock);
                     lock (mergeLock) result.ModuleScanPerformed = performed || result.ModuleScanPerformed;
                 }
-                catch (Exception ex) { lock (mergeLock) result.Warnings.Add("Loaded module/executable layer failed: " + ex.Message); }
+                catch (Exception ex) { lock (mergeLock) deepWarnings.Add("Loaded module/executable layer failed: " + ex.Message); }
             }, cancellationToken);
 
-            await Task.WhenAll(layerA, layerB, layerC).ConfigureAwait(false);
+            Task deepScan = Task.WhenAll(layerA, layerB, layerC);
+            using var deadlineCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            Task deadline = Task.Delay(DeepScanDeadline, deadlineCts.Token);
+            Task finished = await Task.WhenAny(deepScan, deadline).ConfigureAwait(false);
+            deadlineCts.Cancel();
+            if (finished != deepScan)
+            {
+                lock (mergeLock)
+                {
+                    deepWarnings.Add($"Deep lock scan did not finish within {DeepScanDeadline.TotalSeconds:N0} s; a scan layer is stalled and the result is incomplete.");
+                }
+            }
 
             cancellationToken.ThrowIfCancellationRequested();
+
+            // Freeze the evidence collected so far. An abandoned layer keeps writing into
+            // deepWarnings and processMap only, never into the returned result.
+            Dictionary<int, LockedProcessInfo> frozenMap;
+            lock (mergeLock)
+            {
+                result.Warnings.AddRange(deepWarnings);
+                frozenMap = processMap.ToDictionary(pair => pair.Key, pair => pair.Value);
+            }
 
             progress?.Report("Attributing Windows services...");
             try
             {
-                result.ServiceScanPerformed = WindowsServiceManager.AttachAttribution(processMap, result.Warnings);
+                result.ServiceScanPerformed = WindowsServiceManager.AttachAttribution(frozenMap, result.Warnings);
             }
             catch (Exception ex)
             {
@@ -138,9 +168,12 @@ public sealed class FileLockDetector
             }
 
             progress?.Report("Resolving process details and process trees...");
-            foreach (LockedProcessInfo info in processMap.Values)
+            Stopwatch enrichClock = Stopwatch.StartNew();
+            bool enrichTruncated = false;
+            foreach (LockedProcessInfo info in frozenMap.Values)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                    if (enrichClock.Elapsed > DetailResolutionBudget) { enrichTruncated = true; break; }
                 try
                 {
                     ProcessInspector.Enrich(info);
@@ -148,8 +181,10 @@ public sealed class FileLockDetector
                 }
                 catch { }
             }
+            if (enrichTruncated)
+                result.Warnings.Add($"Process detail resolution stopped after {DetailResolutionBudget.TotalSeconds:N0} s; some process details are incomplete.");
 
-            result.Processes = processMap.Values
+            result.Processes = frozenMap.Values
                 .Where(info => !ShouldSkipPid(info.ProcessId))
                 .OrderByDescending(info => info.IsCritical)
                 .ThenByDescending(info => info.IsElevated)
@@ -213,6 +248,41 @@ public sealed class FileLockDetector
             bool locked = error is NativeMethods.ERROR_SHARING_VIOLATION
                 or NativeMethods.ERROR_LOCK_VIOLATION;
             return (locked, error);
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.HResult & 0xFFFF);
+        }
+    }
+
+    /// <summary>
+    /// Probes delete access with full sharing. This is the access a delete operation needs, so
+    /// it exposes a handle that opened the file without FILE_SHARE_DELETE. A sharing violation
+    /// stays distinct from an access-denied result.
+    /// </summary>
+    private static (bool Blocked, int ErrorCode) ProbeDeleteSharing(string path, bool isDirectory)
+    {
+        uint flags = NativeMethods.FILE_ATTRIBUTE_NORMAL;
+        if (isDirectory) flags |= NativeMethods.FILE_FLAG_BACKUP_SEMANTICS;
+
+        try
+        {
+            using var handle = NativeMethods.CreateFileW(
+                path,
+                NativeMethods.DELETE_ACCESS,
+                NativeMethods.FILE_SHARE_READ | NativeMethods.FILE_SHARE_WRITE | NativeMethods.FILE_SHARE_DELETE,
+                IntPtr.Zero,
+                NativeMethods.OPEN_EXISTING,
+                flags,
+                IntPtr.Zero);
+
+            if (!handle.IsInvalid)
+                return (false, 0);
+
+            int error = Marshal.GetLastWin32Error();
+            bool blocked = error is NativeMethods.ERROR_SHARING_VIOLATION
+                or NativeMethods.ERROR_LOCK_VIOLATION;
+            return (blocked, error);
         }
         catch (Exception ex)
         {
@@ -425,11 +495,9 @@ public sealed class FileLockDetector
             return false;
         }
 
-        var openProcessHandles = new Dictionary<int, IntPtr>();
-        var inaccessible = new HashSet<int>();
-        int uncertainQueries = 0, duplicateFailures = 0;
+        int probeProblems = 0, skippedProbes = 0;
+        var stalledPids = new HashSet<int>();
         int entrySize = Marshal.SizeOf<NativeMethods.SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX>();
-        IntPtr currentProcess = NativeMethods.GetCurrentProcess();
 
         try
         {
@@ -453,54 +521,58 @@ public sealed class FileLockDetector
                 int pid = entry.UniqueProcessId.ToInt32();
                 if (ShouldSkipPid(pid)) continue;
 
-                if (!openProcessHandles.TryGetValue(pid, out IntPtr sourceProcess))
+                // Duplicating a handle and reading its object name can block on a stalled device or
+                // a hung process. The whole probe runs on a bounded worker, so the enumeration
+                // itself never stalls.
+                bool stalled;
+                lock (stalledPids) stalled = stalledPids.Contains(pid);
+                if (stalled) { skippedProbes++; continue; }
+
+                HandleProbe probe = ProbeFileHandle(pid, entry.HandleValue, stalledPids);
+                if (probe.Status != HandleProbeStatus.Ok) { probeProblems++; continue; }
+
+                string? objectName = probe.ObjectName;
+                if (string.IsNullOrWhiteSpace(objectName)) { probeProblems++; continue; }
+
+                string normalized = NormalizeObjectPath(objectName, volumeMap);
+                if (!DeleteFixPathMatcher.IsPathMatchOrDescendant(normalized, targetPath, isDirectory)) continue;
+
+                // Read the volume/file-index identity only for a matching handle. This call sends a
+                // query to the file system, so it can stall on a disconnected device; it runs bounded
+                // and only for the handles the delete action may later compare.
+                bool identityCaptured = TryCaptureFileIdentity(pid, entry.HandleValue, out NativeMethods.BY_HANDLE_FILE_INFORMATION fileIdentity);
+
+                lock (mergeLock)
                 {
-                    sourceProcess = OpenProcessTieredForDuplicate(pid);
-                    openProcessHandles[pid] = sourceProcess;
-                    if (sourceProcess == IntPtr.Zero) inaccessible.Add(pid);
-                }
-                if (sourceProcess == IntPtr.Zero) continue;
-
-                if (!NativeMethods.DuplicateHandle(sourceProcess, entry.HandleValue, currentProcess, out IntPtr dup, 0, false, NativeMethods.DUPLICATE_SAME_ACCESS))
-                {
-                    duplicateFailures++;
-                    continue;
-                }
-
-                {
-                    // Ownership transfers to the bounded worker, including after timeout.
-                    string? objectName = QueryObjectNameWithTimeout(dup, out bool incomplete);
-                    if (incomplete) uncertainQueries++;
-                    if (string.IsNullOrWhiteSpace(objectName)) continue;
-
-                    string normalized = NormalizeObjectPath(objectName, volumeMap);
-                    if (!DeleteFixPathMatcher.IsPathMatchOrDescendant(normalized, targetPath, isDirectory)) continue;
-
-                    lock (mergeLock)
+                    LockedProcessInfo info = GetOrCreate(processMap, pid, null);
+                    info.NtHandleDetected = true;
+                    info.LockedFiles.Add(normalized);
+                    info.SourceHandles.Add(entry.HandleValue);
+                    if (identityCaptured)
                     {
-                        LockedProcessInfo info = GetOrCreate(processMap, pid, null);
-                        info.NtHandleDetected = true;
-                        info.LockedFiles.Add(normalized);
-                        info.SourceHandles.Add(entry.HandleValue);
-                        info.HandleDetails.Add($"0x{entry.HandleValue.ToInt64():X} · access 0x{entry.GrantedAccess:X8} · {normalized}");
+                        info.HandleIdentities.Add(new HandleFileIdentity(
+                            entry.HandleValue,
+                            fileIdentity.VolumeSerialNumber,
+                            fileIdentity.FileIndexHigh,
+                            fileIdentity.FileIndexLow));
                     }
+                    info.HandleDetails.Add($"0x{entry.HandleValue.ToInt64():X} · access 0x{entry.GrantedAccess:X8} · {normalized}");
                 }
-
             }
 
-            if (uncertainQueries > 0 || duplicateFailures > 0)
-                lock (mergeLock) warnings.Add($"NT coverage incomplete: {uncertainQueries} name queries timed out or were unavailable; {duplicateFailures} handle duplications failed.");
+            if (probeProblems > 0)
+                lock (mergeLock) warnings.Add($"NT coverage incomplete: {probeProblems} file handle probe(s) failed, timed out, or reported no name.");
 
-            if (inaccessible.Count > 0)
-            {
-                lock (mergeLock) warnings.Add($"{inaccessible.Count} process(es) refused handle duplication; their file handles were not fully inspected.");
-            }
+            if (skippedProbes > 0)
+                lock (mergeLock) warnings.Add($"{skippedProbes} file handle(s) were skipped because the probe limit was full or the owning process stalled.");
+
+            if (stalledPids.Count > 0)
+                lock (mergeLock) warnings.Add($"{stalledPids.Count} process(es) did not answer a handle probe; their remaining file handles were not inspected.");
 
             return true;
         }
         finally
         {
-            foreach (var kv in openProcessHandles) { if (kv.Value != IntPtr.Zero) NativeMethods.CloseHandle(kv.Value); }
             Marshal.FreeHGlobal(buffer);
         }
     }
@@ -563,32 +635,185 @@ public sealed class FileLockDetector
         return 0;
     }
 
-    private static string? QueryObjectNameWithTimeout(IntPtr handle, out bool incomplete)
+    private enum HandleProbeStatus { Ok, Skipped, Failed }
+
+    private sealed class HandleProbe
     {
-        incomplete = true;
-        if (!NameQuerySlots.Wait(0))
-        {
-            NativeMethods.CloseHandle(handle);
-            return null;
-        }
-        Task<string?> task;
+        private int abandoned;
+        private int slotReleased;
+
+        public HandleProbeStatus Status { get; set; } = HandleProbeStatus.Skipped;
+        public string? ObjectName { get; set; }
+
+        public bool Abandoned => Volatile.Read(ref abandoned) != 0;
+        public void Abandon() => Volatile.Write(ref abandoned, 1);
+
+        /// <summary>
+        /// Returns true exactly once. A probe that never returns must not keep its slot, or the
+        /// whole layer would lose its probe capacity after a few stalled handles.
+        /// </summary>
+        public bool ReleaseSlotOnce() => Interlocked.Exchange(ref slotReleased, 1) == 0;
+    }
+
+    /// <summary>
+    /// Duplicates one file handle and reads its object name on a worker. The caller waits at most
+    /// <see cref="HandleProbeTimeoutMs"/> and then abandons the probe, so a stalled device or process
+    /// cannot stop the scan.
+    /// </summary>
+    private static HandleProbe ProbeFileHandle(int pid, IntPtr handleValue, HashSet<int> stalledPids)
+    {
+        var probe = new HandleProbe();
+
+        int stalledCount;
+        lock (stalledPids) stalledCount = stalledPids.Count;
+        if (stalledCount >= MaxStalledProcesses) return probe;
+
+        // A short bounded wait keeps coverage when the probes are busy without blocking the loop.
+        if (!HandleProbeSlots.Wait(HandleProbeSlotWaitMs)) return probe;
+
         try
         {
-            task = Task.Factory.StartNew(() =>
+            Task task = Task.Factory.StartNew(
+                () => RunHandleProbe(pid, handleValue, probe),
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
+
+            if (!task.Wait(HandleProbeTimeoutMs))
             {
-                try { return QueryObjectName(handle); }
-                finally { NativeMethods.CloseHandle(handle); NameQuerySlots.Release(); }
-            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                probe.Abandon();
+                probe.Status = HandleProbeStatus.Failed;
+                lock (stalledPids) stalledPids.Add(pid);
+            }
         }
-        catch { NativeMethods.CloseHandle(handle); NameQuerySlots.Release(); return null; }
+        catch
+        {
+            probe.Abandon();
+            probe.Status = HandleProbeStatus.Failed;
+        }
+
+        if (probe.Abandoned && probe.ReleaseSlotOnce()) HandleProbeSlots.Release();
+        return probe;
+    }
+
+    private static void RunHandleProbe(int pid, IntPtr handleValue, HandleProbe probe)
+    {
+        HandleProbeStatus status = HandleProbeStatus.Failed;
+        string? name = null;
+
         try
         {
-            if (!task.Wait(HandleQueryTimeoutMs)) return null;
-            string? name = task.GetAwaiter().GetResult();
-            incomplete = name is null;
-            return name;
+            IntPtr process = OpenProcessTieredForDuplicate(pid);
+            if (process == IntPtr.Zero) return;
+
+            try
+            {
+                if (!NativeMethods.DuplicateHandle(process, handleValue, NativeMethods.GetCurrentProcess(), out IntPtr dup, 0, false, NativeMethods.DUPLICATE_SAME_ACCESS))
+                    return;
+
+                try
+                {
+                    name = QueryObjectName(dup);
+                }
+                finally
+                {
+                    NativeMethods.CloseHandle(dup);
+                }
+
+                status = HandleProbeStatus.Ok;
+            }
+            finally
+            {
+                NativeMethods.CloseHandle(process);
+            }
         }
-        catch { return null; }
+        catch
+        {
+            status = HandleProbeStatus.Failed;
+        }
+        finally
+        {
+            if (probe.ReleaseSlotOnce()) HandleProbeSlots.Release();
+        }
+
+        if (probe.Abandoned) return;
+
+        probe.ObjectName = name;
+        probe.Status = status;
+    }
+
+    /// <summary>
+    /// Reads the volume/file-index identity of one matching handle on a bounded worker. The delete
+    /// action compares this identity, and a stalled device must not stop the scan.
+    /// </summary>
+    private static bool TryCaptureFileIdentity(int pid, IntPtr handleValue, out NativeMethods.BY_HANDLE_FILE_INFORMATION identity)
+    {
+        var holder = new IdentityHolder();
+        Task task;
+        try
+        {
+            task = Task.Factory.StartNew(
+                () => CaptureIdentityCore(pid, handleValue, holder),
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
+        }
+        catch
+        {
+            identity = default;
+            return false;
+        }
+
+        try
+        {
+            if (!task.Wait(HandleProbeTimeoutMs))
+            {
+                identity = default;
+                return false;
+            }
+        }
+        catch
+        {
+            identity = default;
+            return false;
+        }
+
+        identity = holder.Identity;
+        return holder.Captured;
+    }
+
+    private sealed class IdentityHolder
+    {
+        public NativeMethods.BY_HANDLE_FILE_INFORMATION Identity;
+        public bool Captured;
+    }
+
+    private static void CaptureIdentityCore(int pid, IntPtr handleValue, IdentityHolder holder)
+    {
+        try
+        {
+            IntPtr process = OpenProcessTieredForDuplicate(pid);
+            if (process == IntPtr.Zero) return;
+            try
+            {
+                if (!NativeMethods.DuplicateHandle(process, handleValue, NativeMethods.GetCurrentProcess(), out IntPtr dup, 0, false, NativeMethods.DUPLICATE_SAME_ACCESS))
+                    return;
+                try
+                {
+                    holder.Captured = NativeMethods.GetFileInformationByHandle(dup, out NativeMethods.BY_HANDLE_FILE_INFORMATION captured);
+                    holder.Identity = captured;
+                }
+                finally
+                {
+                    NativeMethods.CloseHandle(dup);
+                }
+            }
+            finally
+            {
+                NativeMethods.CloseHandle(process);
+            }
+        }
+        catch { }
     }
 
     private static string? QueryObjectName(IntPtr handle)

@@ -27,6 +27,7 @@ public partial class DeleteFixView : UserControl
     private Storyboard? _orbBreathe;
 
     private CancellationTokenSource? _scanCts;
+    private int _completedScans;
     private bool _navigating;
     private AppPage _currentPage = AppPage.Home;
 
@@ -48,6 +49,8 @@ public partial class DeleteFixView : UserControl
     public FrameworkElement ResultsPageElement => PageResults;
 
     public FrameworkElement InspectorPageElement => PageInspector;
+
+    public FrameworkElement EvidencePageElement => PageEvidence;
 
     /// <summary>Raised when this page needs the shell to surface a toast message.</summary>
     public event Action<string, StatusKind>? ToastRequested;
@@ -91,7 +94,7 @@ public partial class DeleteFixView : UserControl
 
     public void ShowPageImmediate(AppPage page)
     {
-        if (page is not (AppPage.Home or AppPage.Results or AppPage.Inspector))
+        if (page is not (AppPage.Home or AppPage.Results or AppPage.Inspector or AppPage.Evidence))
         {
             return;
         }
@@ -99,13 +102,14 @@ public partial class DeleteFixView : UserControl
         PageHome.Visibility = page == AppPage.Home ? Visibility.Visible : Visibility.Collapsed;
         PageResults.Visibility = page == AppPage.Results ? Visibility.Visible : Visibility.Collapsed;
         PageInspector.Visibility = page == AppPage.Inspector ? Visibility.Visible : Visibility.Collapsed;
+        PageEvidence.Visibility = page == AppPage.Evidence ? Visibility.Visible : Visibility.Collapsed;
 
         _currentPage = page;
     }
 
     public async Task ShowPageAsync(AppPage page, bool animate = true)
     {
-        if (page is not (AppPage.Home or AppPage.Results or AppPage.Inspector))
+        if (page is not (AppPage.Home or AppPage.Results or AppPage.Inspector or AppPage.Evidence))
         {
             return;
         }
@@ -176,6 +180,7 @@ public partial class DeleteFixView : UserControl
     {
         AppPage.Results => PageResults,
         AppPage.Inspector => PageInspector,
+        AppPage.Evidence => PageEvidence,
         _ => PageHome
     };
 
@@ -312,7 +317,9 @@ public partial class DeleteFixView : UserControl
 
             viewModel.LastResult = result;
             viewModel.SetLocks(result.Processes);
-            viewModel.ScanMetaText = BuildScanMeta(result);
+            string scanLabel = _completedScans++ == 0 ? Loc.T("First scan") : Loc.T("Rescan");
+            viewModel.ScanMetaText = BuildScanMeta(result, scanLabel);
+            viewModel.RefreshEvidence();
 
             if (result.HasLocks)
             {
@@ -378,13 +385,20 @@ public partial class DeleteFixView : UserControl
         }
     }
 
-    private static string BuildScanMeta(ScanResult result)
+    private static string BuildScanMeta(ScanResult result, string label)
     {
         var parts = new System.Collections.Generic.List<string>
         {
+            label,
             result.TargetIsDirectory ? $"{result.FilesScanned} files" : Loc.T("1 file"),
             $"{result.Duration.TotalSeconds:0.0}s"
         };
+
+        double seconds = result.Duration.TotalSeconds;
+        if (seconds > 0.02 && result.FilesScanned >= 5)
+        {
+            parts.Add($"{result.FilesScanned / seconds:0} files/s");
+        }
 
         if (result.DeepScanPerformed) parts.Add(Loc.T("NT handles"));
         if (result.ModuleScanPerformed) parts.Add(Loc.T("modules"));
@@ -394,6 +408,7 @@ public partial class DeleteFixView : UserControl
         if (result.IsIndeterminate) parts.Add(Loc.T("Partial / indeterminate"));
         if (result.Warnings.Count > 0) parts.Add(string.Join(" | ", result.Warnings));
         if (result.ProbeErrorCode != 0) parts.Add(result.ProbeErrorText);
+        if (result.ProbeDeleteBlocked) parts.Add(result.ProbeDeleteText);
         return string.Join(" · ", parts);
     }
 
@@ -481,6 +496,40 @@ public partial class DeleteFixView : UserControl
     }
 
     private async void OrbViewLocks_Click(object sender, RoutedEventArgs e) => await GoToAsync(AppPage.Results);
+
+    // ------------------------------------------------------------------ evidence page
+
+    private async void EvidenceOpen_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel viewModel || viewModel.LastResult is null)
+        {
+            return;
+        }
+
+        viewModel.RefreshEvidence();
+        await GoToAsync(AppPage.Evidence);
+    }
+
+    private async void EvidenceBack_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel viewModel) return;
+        await GoToAsync(viewModel.HasLocks ? AppPage.Results : AppPage.Home);
+    }
+
+    private void CopyEvidence_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel viewModel) return;
+
+        try
+        {
+            Clipboard.SetText(viewModel.BuildEvidenceText());
+            ShowToast(Loc.T("Scan evidence copied."), StatusKind.Success);
+        }
+        catch (Exception ex)
+        {
+            ShowToast(Loc.T("Could not copy the evidence: ") + ex.Message, StatusKind.Error);
+        }
+    }
 
     // ------------------------------------------------------------------ results actions
 
@@ -782,6 +831,64 @@ public partial class DeleteFixView : UserControl
     private async void HomeDeletePermanent_Click(object sender, RoutedEventArgs e)
         => await DeleteTargetAsync(permanent: true, askConfirmation: true);
 
+    /// <summary>
+    /// Renames or moves the current target. This routes cross-volume moves through
+    /// <see cref="FileOperations.MoveOrRenameAsync"/> so the staged, verified copy path is used.
+    /// </summary>
+    private async void HomeMove_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel viewModel) return;
+
+        string path = viewModel.TargetPath;
+        if (string.IsNullOrWhiteSpace(path) || !PathExists(path))
+        {
+            ShowToast(Loc.T("The target no longer exists."), StatusKind.Warning);
+            return;
+        }
+
+        if (CriticalProcessGuard.IsProtectedSystemPath(path))
+        {
+            ShowToast(Loc.T("Protected Windows OS paths cannot be moved."), StatusKind.Error);
+            return;
+        }
+
+        var dialog = new RenameMoveDialog(path, viewModel.TargetIsDirectory);
+        Window? owner = Window.GetWindow(this);
+        if (owner is not null) dialog.Owner = owner;
+        if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(dialog.NewPath)) return;
+
+        string destination = dialog.NewPath;
+        bool wasBusy = viewModel.IsBusy;
+        viewModel.IsBusy = true;
+        try
+        {
+            viewModel.StatusText = Loc.T("Moving the target...");
+            OperationOutcome outcome = await FileOperations.MoveOrRenameAsync(path, destination);
+            if (!outcome.Success)
+            {
+                viewModel.StatusText = outcome.Message;
+                ShowToast(outcome.Message, StatusKind.Error);
+                return;
+            }
+
+            viewModel.ClearLocks();
+            viewModel.SelectedLock = null;
+            viewModel.LastResult = null;
+            viewModel.SetTarget(destination);
+            viewModel.StatusText = outcome.Message;
+            ShowToast(outcome.Message, StatusKind.Success);
+            _ = GoToAsync(AppPage.Home);
+        }
+        catch (Exception ex)
+        {
+            ShowToast(Loc.T("Move/rename failed: ") + ex.Message, StatusKind.Error);
+        }
+        finally
+        {
+            viewModel.IsBusy = wasBusy;
+        }
+    }
+
     private async Task<bool> DeleteTargetAsync(bool permanent, bool askConfirmation)
     {
         if (DataContext is not MainViewModel viewModel) return false;
@@ -941,6 +1048,7 @@ public partial class DeleteFixView : UserControl
         viewModel.SelectedLock = null;
         viewModel.LastResult = null;
         viewModel.ClearTarget();
+        viewModel.RefreshEvidence();
         viewModel.StatusText = message;
 
         ApplyOrbState(

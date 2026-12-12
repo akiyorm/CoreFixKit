@@ -15,10 +15,11 @@ public enum AppPage
     Home = 0,
     Results = 1,
     Inspector = 2,
-    Settings = 3,
-    CoreFixLib = 4,
-    CrashFix = 5,
-    Updates = 6
+    Evidence = 3,
+    Settings = 4,
+    CoreFixLib = 5,
+    CrashFix = 6,
+    Updates = 7
 }
 
 /// <summary>Visual state of the Page 1 orb.</summary>
@@ -63,6 +64,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private string _updateStatusText = "Update status has not been checked.";
     private string? _releaseUrl;
+    private string? _releaseDownloadUrl;
+    private bool _isUpdateAvailable;
+    private string _latestReleaseVersion = string.Empty;
+    private double _updateProgress;
 
     // Single source of truth for the displayed version. Seeded from the update
     // channel and refreshed whenever an update check reports a newer build.
@@ -71,6 +76,27 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public MainViewModel(AppSettings settings)
     {
         _settings = settings;
+        ApplyPendingUpdateState();
+    }
+
+    /// <summary>
+    /// After a silent install the installer restarts the application. The marker written before
+    /// the install tells this start whether the new build arrived, so the update page can finish
+    /// its progress bar at 100% or report that the install did not complete.
+    /// </summary>
+    private void ApplyPendingUpdateState()
+    {
+        string? expected = UpdateInstaller.TakePendingInstall();
+
+        if (expected is null)
+        {
+            return;
+        }
+
+        UpdateProgress = 100;
+        UpdateStatusText = string.Equals(expected, _currentVersion, StringComparison.Ordinal)
+            ? Loc.Format("Update installed (v{0}).", _currentVersion)
+            : Loc.Format("The update did not finish. This build is still v{0}.", _currentVersion);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -116,6 +142,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         AppPage.Results => Loc.T("Lock Results"),
         AppPage.Inspector => Loc.T("Inspector"),
+        AppPage.Evidence => Loc.T("Scan Evidence"),
         AppPage.Settings => Loc.T("Settings"),
         AppPage.CoreFixLib => "CoreFixLib",
         AppPage.CrashFix => "CrashFix",
@@ -247,6 +274,164 @@ public sealed class MainViewModel : INotifyPropertyChanged
     }
 
     public bool HasScan => _lastResult is not null;
+
+    // ------------------------------------------------------------------ scan evidence page
+
+    private string _evidenceVerdictText = string.Empty;
+    private string _evidenceReadText = string.Empty;
+    private string _evidenceDeleteText = string.Empty;
+    private string _evidenceLayersText = string.Empty;
+    private string _evidenceScaleText = string.Empty;
+    private string _evidenceWarningsText = string.Empty;
+
+    public string EvidenceVerdictText
+    {
+        get => _evidenceVerdictText;
+        private set => SetProperty(ref _evidenceVerdictText, value);
+    }
+
+    public string EvidenceReadText
+    {
+        get => _evidenceReadText;
+        private set => SetProperty(ref _evidenceReadText, value);
+    }
+
+    public string EvidenceDeleteText
+    {
+        get => _evidenceDeleteText;
+        private set => SetProperty(ref _evidenceDeleteText, value);
+    }
+
+    public string EvidenceLayersText
+    {
+        get => _evidenceLayersText;
+        private set => SetProperty(ref _evidenceLayersText, value);
+    }
+
+    public string EvidenceScaleText
+    {
+        get => _evidenceScaleText;
+        private set => SetProperty(ref _evidenceScaleText, value);
+    }
+
+    public string EvidenceWarningsText
+    {
+        get => _evidenceWarningsText;
+        private set => SetProperty(ref _evidenceWarningsText, value);
+    }
+
+    /// <summary>
+    /// Rebuilds the plain-language evidence shown on the DeleteFix evidence page from the
+    /// last scan. Only facts the scan recorded are shown; a skipped layer stays visible as skipped.
+    /// </summary>
+    public void RefreshEvidence()
+    {
+        ScanResult? result = _lastResult;
+
+        if (result is null)
+        {
+            EvidenceVerdictText = Loc.T("No scan result is available yet.");
+            EvidenceReadText = Loc.T("Not checked");
+            EvidenceDeleteText = Loc.T("Not checked");
+            EvidenceLayersText = Loc.T("No scan layer has run.");
+            EvidenceScaleText = Loc.T("No target scanned.");
+            EvidenceWarningsText = Loc.T("No warnings recorded.");
+            return;
+        }
+
+        if (result.HasLocks)
+        {
+            EvidenceVerdictText = $"{result.Processes.Count} lock owner(s) verified for this target.";
+        }
+        else if (result.ProbeLocked)
+        {
+            EvidenceVerdictText = Loc.T("The target is locked, but no owner was verified.");
+        }
+        else if (result.IsIndeterminate)
+        {
+            EvidenceVerdictText = Loc.T("The result is indeterminate: some evidence could not be read.");
+        }
+        else
+        {
+            EvidenceVerdictText = Loc.T("No lock owner was found. The target appears free.");
+        }
+
+        EvidenceReadText = result.ProbeErrorText;
+        EvidenceDeleteText = result.ProbeDeleteText;
+        EvidenceLayersText = BuildLayerText(result);
+        double seconds = result.Duration.TotalSeconds;
+        var scaleParts = new List<string>
+        {
+            result.TargetIsDirectory ? $"{result.FilesScanned} file(s) scanned" : "1 file scanned",
+            $"Duration {seconds:0.00}s"
+        };
+
+        // A rate from one or two files says nothing useful, so it is shown only for a real scan.
+        if (seconds > 0.02 && result.FilesScanned >= 5)
+        {
+            scaleParts.Add($"{result.FilesScanned / seconds:0} files/s");
+        }
+
+        scaleParts.Add($"{result.Processes.Count} lock owner(s)");
+        EvidenceScaleText = string.Join("  ·  ", scaleParts);
+        EvidenceWarningsText = result.Warnings.Count == 0
+            ? Loc.T("No warnings recorded.")
+            : string.Join(Environment.NewLine, result.Warnings);
+    }
+
+    private static string BuildLayerText(ScanResult result)
+    {
+        static string Line(string name, bool performed)
+            => $"{(performed ? "[x]" : "[ ]")} {name}";
+
+        return string.Join(Environment.NewLine, new[]
+        {
+            Line(Loc.T("NT handle scan"), result.DeepScanPerformed),
+            Line(Loc.T("Loaded module scan"), result.ModuleScanPerformed),
+            Line(Loc.T("Working directory scan"), result.CwdScanPerformed),
+            Line(Loc.T("Windows service scan"), result.ServiceScanPerformed)
+        });
+    }
+
+    /// <summary>Plain-text copy of the last scan evidence, for a report or a support request.</summary>
+    public string BuildEvidenceText()
+    {
+        var lines = new List<string>
+        {
+            "CoreFixKit DeleteFix - scan evidence",
+            $"Target: {TargetPath}",
+            $"Kind: {TargetKindLabel}",
+            $"Scale: {EvidenceScaleText}",
+            $"Verdict: {EvidenceVerdictText}",
+            string.Empty,
+            "Read probe: " + EvidenceReadText,
+            "Delete probe: " + EvidenceDeleteText,
+            string.Empty,
+            "Layers:",
+            EvidenceLayersText,
+            string.Empty,
+            "Warnings:",
+            EvidenceWarningsText
+        };
+
+        if (Locks.Count > 0)
+        {
+            lines.Add(string.Empty);
+            lines.Add("Lock owners:");
+
+            foreach (LockedProcessInfo info in Locks)
+            {
+                lines.Add($"- {info.DisplayName} (PID {info.ProcessId})");
+                lines.Add($"  Method: {info.MethodText}");
+                lines.Add($"  Lock type: {info.LockTypeText}");
+                lines.Add($"  Handles: {info.HandleCountText}");
+                lines.Add($"  Protected: {(info.IsProtected ? "yes" : "no")}");
+                lines.Add($"  Reason: {info.LockReasonText}");
+            }
+        }
+
+        return string.Join(Environment.NewLine, lines);
+    }
 
     // ------------------------------------------------------------------ locks
 
@@ -548,10 +733,35 @@ public sealed class MainViewModel : INotifyPropertyChanged
             }
 
             OnPropertyChanged(nameof(IsUpdateIdle));
+            OnPropertyChanged(nameof(IsUpdateProgressVisible));
         }
     }
 
     public bool IsUpdateIdle => !_isUpdateBusy;
+
+    /// <summary>Update progress in percent: download fills 0-50, install fills 50-100.</summary>
+    public double UpdateProgress
+    {
+        get => _updateProgress;
+        set
+        {
+            if (!SetProperty(ref _updateProgress, Math.Clamp(value, 0d, 100d)))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(IsUpdateProgressVisible));
+        }
+    }
+
+    public bool IsUpdateProgressVisible => _updateProgress > 0 || _isUpdateBusy;
+
+    /// <summary>Tag of the newest release, without the leading "v".</summary>
+    public string LatestReleaseVersion
+    {
+        get => _latestReleaseVersion;
+        private set => SetProperty(ref _latestReleaseVersion, value);
+    }
 
     public string UpdateStatusText
     {
@@ -574,6 +784,48 @@ public sealed class MainViewModel : INotifyPropertyChanged
     }
 
     public bool HasReleaseLink => !string.IsNullOrWhiteSpace(_releaseUrl);
+
+    /// <summary>Direct installer address reported by the update channel, when the release has one.</summary>
+    public string? ReleaseDownloadUrl
+    {
+        get => _releaseDownloadUrl;
+        set
+        {
+            if (!SetProperty(ref _releaseDownloadUrl, value))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(CanInstallUpdate));
+        }
+    }
+
+    /// <summary>True when the checked release is newer than this build.</summary>
+    public bool IsUpdateAvailable
+    {
+        get => _isUpdateAvailable;
+        private set
+        {
+            if (!SetProperty(ref _isUpdateAvailable, value))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(CanInstallUpdate));
+            OnPropertyChanged(nameof(UpdateActionText));
+        }
+    }
+
+    /// <summary>True when a newer release offers a file that can be downloaded and installed.</summary>
+    public bool CanInstallUpdate => _isUpdateAvailable && !string.IsNullOrWhiteSpace(_releaseDownloadUrl);
+
+    /// <summary>
+    /// Text of the one update button. Before a check it only checks; after a newer release it
+    /// offers the download and install, so one button never starts an install by accident.
+    /// </summary>
+    public string UpdateActionText => _isUpdateAvailable
+        ? Loc.T("Download & install")
+        : Loc.T("Check for updates");
 
     /// <summary>
     /// Current application version (e.g. "1.0.0").
@@ -601,6 +853,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
         UpdateStatusText = result.Summary;
         ReleaseUrl = result.ReleaseUrl;
+        ReleaseDownloadUrl = result.DownloadUrl;
+        IsUpdateAvailable = result.UpdateAvailable;
+        LatestReleaseVersion = result.LatestVersion;
     }
 
     // ------------------------------------------------------------------ plumbing

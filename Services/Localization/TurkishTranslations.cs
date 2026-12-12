@@ -126,6 +126,11 @@ internal static class TurkishTranslations
         ["Closing captured file handles..."] = "Yakalanan dosya tanıtıcıları kapatılıyor...",
         ["Deleting the target..."] = "Hedef siliniyor...",
         ["Deleting the target permanently..."] = "Hedef kalıcı olarak siliniyor...",
+        ["Moving the target..."] = "Hedef taşınıyor...",
+        ["Protected Windows OS paths cannot be moved."] =
+            "Korumalı Windows işletim sistemi yolları taşınamaz.",
+        ["Rename / Move"] = "Yeniden adlandır / Taşı",
+        ["Move/rename failed: "] = "Taşıma/yeniden adlandırma başarısız: ",
         ["Deleting target after process-tree termination..."] =
             "Süreç ağacı sonlandırıldıktan sonra hedef siliniyor...",
         ["Scheduling deletion on the next reboot..."] = "Silme işlemi sonraki yeniden başlatmaya planlanıyor...",
@@ -498,6 +503,27 @@ internal static class TurkishTranslations
         ["Update available: v{0} — current v{1}"] = "Güncelleme var: v{0} — geçerli v{1}",
         ["Up to date (v{0})"] = "Güncel (v{0})",
         ["Download release"] = "Sürümü indir",
+        ["Update now"] = "Şimdi güncelle",
+        ["Download & install"] = "İndir ve kur",
+        ["Update v{0} is available. Download and install it now."] =
+            "v{0} güncellemesi var. Şimdi indirip kurun.",
+        ["Downloading the update..."] = "Güncelleme indiriliyor...",
+        ["Downloading the update... {0}%"] = "Güncelleme indiriliyor... %{0}",
+        ["Starting the installer. CoreFixKit will close."] =
+            "Kurulum başlatılıyor. CoreFixKit kapanacak.",
+        ["Installing the update... {0}%"] = "Güncelleme kuruluyor... %{0}",
+        ["CoreFixKit closes to finish the update..."] =
+            "Güncellemeyi tamamlamak için CoreFixKit kapanıyor...",
+        ["Update started. CoreFixKit closes now."] =
+            "Güncelleme başladı. CoreFixKit şimdi kapanıyor.",
+        ["Update installed (v{0})."] = "Güncelleme kuruldu (v{0}).",
+        ["The update did not finish. This build is still v{0}."] =
+            "Güncelleme tamamlanamadı. Sürüm hâlâ v{0}.",
+        ["The update could not be started: "] = "Güncelleme başlatılamadı: ",
+        ["No update file is available for this release."] = "Bu sürüm için indirilecek dosya yok.",
+        ["The update download address is not valid."] = "Güncelleme indirme adresi geçerli değil.",
+        ["The update download failed (HTTP {0})."] = "Güncelleme indirilemedi (HTTP {0}).",
+        ["The update file is larger than expected."] = "Güncelleme dosyası beklenenden büyük.",
         ["Update check failed: "] = "Güncelleme denetimi başarısız: ",
         ["Checking GitHub for the latest release..."] = "GitHub'da en son sürüm denetleniyor...",
         ["No release page is available yet."] = "Henüz bir sürüm sayfası yok.",

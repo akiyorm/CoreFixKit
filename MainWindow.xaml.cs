@@ -52,6 +52,8 @@ public partial class MainWindow : Window
     private bool _userModeBannerReady;
     private bool _userModeBannerDismissed;
     private bool _userModeBannerShown;
+    private bool _startupUpdateFound;
+    private DateTime _windowLoadedAt;
 
     public MainWindow()
     {
@@ -390,9 +392,15 @@ public partial class MainWindow : Window
         }
 
         _initialized = true;
+        _windowLoadedAt = DateTime.UtcNow;
 
         UpdatePrivilegeUi();
-        ShellContextMenuService.SyncWithSetting(_settings.ExplorerContextMenuEnabled);
+        OperationOutcome shellSync = ShellContextMenuService.SyncWithSetting(_settings.ExplorerContextMenuEnabled);
+        if (!shellSync.Success)
+        {
+            // A failed start-up cleanup must reach the user, not only the trace log.
+            ShowToast(shellSync.Message, StatusKind.Error);
+        }
         ReconfigureElevatedDropTarget();
         InstallAdminMouseHook();
         UpdateChrome();
@@ -423,6 +431,87 @@ public partial class MainWindow : Window
         }
 
         _ = RunWatchlistStartupCheckAsync();
+        _ = RunStartupUpdateCheckAsync();
+    }
+
+    // ------------------------------------------------------------------ start-up update check
+
+    /// <summary>
+    /// One release-channel check at start-up. It never downloads: a newer version only raises
+    /// the blue notice, and the user starts the install from there.
+    /// </summary>
+    private async Task RunStartupUpdateCheckAsync()
+    {
+        UpdateCheckResult? result = await UpdatesPageView.RunStartupCheckAsync();
+
+        if (result is null || !result.UpdateAvailable)
+        {
+            return;
+        }
+
+        // One notice only: a new release wins over the standard-user notice.
+        _startupUpdateFound = true;
+        HideUserModeBanner();
+
+        UpdateBannerText.Text = Loc.Format(
+            "Update v{0} is available. Download and install it now.", result.LatestVersion);
+
+        // The standard-user notice appears 5 seconds after start-up. The update notice
+        // appears one second earlier, at 4 seconds, and replaces it.
+        int elapsedMs = (int)(DateTime.UtcNow - _windowLoadedAt).TotalMilliseconds;
+        if (elapsedMs < 4000)
+        {
+            await Task.Delay(4000 - elapsedMs);
+        }
+
+        ShowUpdateBanner();
+    }
+
+    private void ShowUpdateBanner()
+    {
+        UpdateBanner.Visibility = Visibility.Visible;
+
+        UpdateBannerSlide.BeginAnimation(
+            TranslateTransform.YProperty,
+            new DoubleAnimation(-64, 0, TimeSpan.FromMilliseconds(320))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            });
+
+        UpdateBanner.BeginAnimation(
+            UIElement.OpacityProperty,
+            new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            });
+    }
+
+    private void HideUpdateBanner()
+    {
+        if (UpdateBanner.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        UpdateBannerSlide.BeginAnimation(
+            TranslateTransform.YProperty,
+            new DoubleAnimation(UpdateBannerSlide.Y, -64, TimeSpan.FromMilliseconds(110))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+            });
+
+        var fade = new DoubleAnimation(UpdateBanner.Opacity, 0, TimeSpan.FromMilliseconds(100));
+        fade.Completed += (_, _) => UpdateBanner.Visibility = Visibility.Collapsed;
+        UpdateBanner.BeginAnimation(UIElement.OpacityProperty, fade);
+    }
+
+    private void UpdateBannerDismiss_Click(object sender, RoutedEventArgs e) => HideUpdateBanner();
+
+    private async void UpdateBannerInstall_Click(object sender, RoutedEventArgs e)
+    {
+        HideUpdateBanner();
+        await NavigateAsync(AppPage.Updates);
+        UpdatesPageView.StartInstall();
     }
 
     private void Window_Closing(object? sender, CancelEventArgs e)
@@ -619,6 +708,11 @@ public partial class MainWindow : Window
             page = AppPage.Home;
         }
 
+        if (page == AppPage.Evidence && _viewModel.LastResult is null)
+        {
+            page = AppPage.Home;
+        }
+
         if (_viewModel.CurrentPage == page)
         {
             UpdateChrome();
@@ -686,6 +780,11 @@ public partial class MainWindow : Window
             _viewModel.CurrentPage = page;
             UpdateChrome();
 
+            if (page == AppPage.Updates)
+            {
+                HideUpdateBanner();
+            }
+
             if (page == AppPage.CrashFix)
             {
                 _ = CrashFixPageView.OnActivatedAsync();
@@ -702,7 +801,7 @@ public partial class MainWindow : Window
     }
 
     private static bool IsDeleteFixPage(AppPage page)
-        => page is AppPage.Home or AppPage.Results or AppPage.Inspector;
+        => page is AppPage.Home or AppPage.Results or AppPage.Inspector or AppPage.Evidence;
 
     private FrameworkElement HostFor(AppPage page)
     {
@@ -965,7 +1064,9 @@ public partial class MainWindow : Window
 
     private void UpdateUserModeBanner()
     {
-        if (!_userModeBannerReady || _userModeBannerDismissed || ProcessInspector.IsAdministrator)
+        // A new release owns the top notice; the standard-user notice stays hidden.
+        if (!_userModeBannerReady || _userModeBannerDismissed || ProcessInspector.IsAdministrator ||
+            _startupUpdateFound)
         {
             HideUserModeBanner();
             return;

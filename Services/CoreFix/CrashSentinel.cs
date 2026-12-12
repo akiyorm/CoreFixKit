@@ -35,6 +35,16 @@ public sealed class CrashSentinel : IDisposable
         roots.Add(AppInfo.DataDirectory);
         roots.Add(LocalDumpsConfigurator.DefaultDumpFolder);
         roots.Add(LocalDumpsConfigurator.Read().DumpFolder);
+
+        try
+        {
+            roots.AddRange(AppSettings.Load().SentinelFolders);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning("Sentinel folder settings could not be read: {0}", ex.Message);
+        }
+
         var normalized = new List<string>();
         foreach (string root in roots)
         {
@@ -52,6 +62,7 @@ public sealed class CrashSentinel : IDisposable
             if (_running || _disposed) return;
             _running = true;
             LocalDumpsConfigurator.ConfigurationChanged += OnConfigurationChanged;
+            AppSettings.SentinelFoldersChanged += OnConfigurationChanged;
             RefreshWatchers();
             _timer.Change(1000, 1000);
         }
@@ -63,6 +74,7 @@ public sealed class CrashSentinel : IDisposable
         {
             _running = false;
             LocalDumpsConfigurator.ConfigurationChanged -= OnConfigurationChanged;
+            AppSettings.SentinelFoldersChanged -= OnConfigurationChanged;
             _timer.Change(Timeout.Infinite, Timeout.Infinite);
             foreach (var watcher in _watchers) watcher.Dispose();
             _watchers.Clear();
